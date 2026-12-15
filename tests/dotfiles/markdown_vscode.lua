@@ -19,6 +19,8 @@ local function check()
     "> ## Inside", "> ```lua", "> local n = 1", "> ```", "",
     "---", "", "- > Quote", "  continued", "  ", "  Next paragraph", "",
     "```markdown", "> literal", "```", "",
+    "> " .. ("测试"):rep(60), "> tail", ">", "> > nested", "continuation", "",
+    ">紧凑", ">>nested", "",
   }
   for _ = 1, 200 do table.insert(lines, "") end
   table.insert(lines, "**end**")
@@ -87,8 +89,20 @@ local function check()
   end
   assert(vim.deep_equal(bands, { 16, 18 }), vim.inspect(bands))
   assert(vim.deep_equal(code_rows, { 10, 11, 12, 27, 28, 29, 38, 39, 40 }), vim.inspect(code_rows))
-  assert(vim.deep_equal(quote_rows, { 7, 8, 21, 22, 23, 24, 33, 34 }), vim.inspect(quote_rows))
+  assert(vim.deep_equal(quote_rows, { 7, 8, 21, 22, 23, 24, 33, 34, 42, 43, 44, 45, 46, 48, 49 }), vim.inspect(quote_rows))
   assert(vim.deep_equal(rules, { 31 }), vim.inspect(rules))
+  local rails = {}
+  for _, item in ipairs(payload.quotes) do rails[item[1]] = item end
+  assert(rails[7][2][1][3] == "#8cf8f7", "Callout lost its accent")
+  assert(rails[33][2][1][2] == 2 and not rails[34][3], "List quote or continuation lost")
+  assert(rails[26] and rails[27] and not rails[39], "Quote membership in fenced content")
+  assert(rails[42][3] and rails[43][3] and rails[44][3], "Missing wrapped or empty quote")
+  assert(#rails[45][2] == 2 and rails[45][2][2][1] == 2)
+  assert(not rails[46][3] and vim.deep_equal(rails[45][2], rails[46][2]))
+  assert(rails[42][4] == 2 and rails[45][4] == 4 and rails[46][4] == 4)
+  assert(rails[48][4] == 1 and rails[49][4] == 2, "Compact quote prefix inflated")
+  assert(not hidden(42, 0), "The quote prefix must retain its advance width")
+  assert(not table.concat(labels):find("▋", 1, true), "Quote bars must not use a font glyph")
 
   local render = require("render-markdown")
   local initial_clears = clears

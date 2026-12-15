@@ -21,6 +21,8 @@ local function highlights(p)
     RenderMarkdownLink = { fg = p.link },
     RenderMarkdownQuote = { fg = p.quote },
     RenderMarkdownQuoteBg = { bg = theme.quote_background(p) },
+    -- Fill the cell behind the marker to avoid font-dependent gaps in GUIs.
+    RenderMarkdownQuoteBar = { fg = p.quote, bg = p.quote },
     RenderMarkdownBullet = { fg = p.bullet },
     RenderMarkdownChecked = { fg = p.checked },
     RenderMarkdownUnchecked = { fg = p.unchecked },
@@ -78,6 +80,31 @@ function M.setup()
   end
 end
 
+-- A repeated overlay needs blank cells on each soft wrap. Measure the full
+-- quote prefix, including nested or list-indented markers, with 'list:-1'.
+-- Keep the filetype's existing list patterns for normal bullets and gq.
+local quote_prefix = [[^\s*\%(\%([-+*]\|\d\+[.)]\)\s\+\|>\s*\)*>\s*\|]]
+
+local function native_quotes(opts)
+  opts.quote = { repeat_linebreak = true, highlight = "RenderMarkdownQuoteBar" }
+  opts.win_options.breakindent = { default = vim.wo.breakindent, rendered = true }
+  opts.win_options.breakindentopt = { default = vim.wo.breakindentopt, rendered = "list:-1,min:1" }
+  opts.on = {
+    render = function(ev)
+      local bo = vim.bo[ev.buf]
+      if not vim.startswith(bo.formatlistpat, quote_prefix) then
+        bo.formatlistpat = quote_prefix .. bo.formatlistpat
+      end
+    end,
+    clear = function(ev)
+      local bo = vim.bo[ev.buf]
+      if vim.startswith(bo.formatlistpat, quote_prefix) then
+        bo.formatlistpat = bo.formatlistpat:sub(#quote_prefix + 1)
+      end
+    end,
+  }
+end
+
 function M.options()
   local opts = {
     file_types = { "markdown", "telekasten" },
@@ -106,7 +133,11 @@ function M.options()
     },
     custom_handlers = { markdown = require("render-markdown.dotfiles.heading_details") },
   }
-  if vim.g.vscode then require("render-markdown.dotfiles.vscode").configure(opts) end
+  if vim.g.vscode then
+    require("render-markdown.dotfiles.vscode").configure(opts)
+  else
+    native_quotes(opts)
+  end
   return opts
 end
 

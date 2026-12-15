@@ -132,6 +132,34 @@ local function check()
   for _, line in ipairs({ 3, 6, 10, 12, 13 }) do h1_without_edge(line) end
   assert(api.nvim_win_text_height(0, {}).fill == 0, "H1 added a virtual line")
   assert(vim.deep_equal(sample, api.nvim_buf_get_lines(0, 0, -1, false)))
+
+  -- Repeated quote overlays must never replace the first cells of wrapped text.
+  local quotes = {
+    "> " .. ("测试"):rep(26), "> Next", ">", "> > " .. ("x"):rep(96) .. "nested", "",
+    "> - > " .. ("x"):rep(94) .. "inside", "", "1. > " .. ("x"):rep(95) .. "list", "",
+    ("x"):rep(100) .. "plain", "", "```markdown", "> example", "```",
+  }
+  api.nvim_buf_set_lines(0, 0, -1, false, quotes)
+  require("render-markdown").render({ buf = api.nvim_get_current_buf() })
+  assert(vim.wait(1500, function()
+    vim.cmd("redraw!")
+    return row(1):match("^▋ 测试") and row(3):match("^▋ Next")
+  end, 10), "Missing wrapped quote")
+  assert(vim.trim(row(2)) == "▋ 试测试", row(2))
+  assert(vim.trim(row(4)) == "▋", row(4))
+  for i = 1, 4 do assert(background(i, 0) == 0xffcb8b, "Gap in quote bar") end
+  assert(vim.trim(row(6)) == "▋ ▋ nested", row(6))
+  assert(vim.trim(row(9)) == "▋   ▋ inside", row(9))
+  assert(row(12):match("^   ▋ list"), row(12))
+  assert(row(15):match("^plain"), row(15))
+  assert(row(18):match("^> example"), "Rendered a literal code example")
+  assert(vim.fn.matchstr("- item", vim.bo.formatlistpat) == "- ")
+  assert(vim.fn.matchstr("1. item", vim.bo.formatlistpat) == "1. ")
+  assert(vim.deep_equal(quotes, api.nvim_buf_get_lines(0, 0, -1, false)))
+  require("render-markdown").buf_disable()
+  assert(vim.wait(1000, function()
+    return not vim.wo.breakindent and vim.fn.matchstr("> item", vim.bo.formatlistpat) == ""
+  end), "Quote wrapping leaked outside rendered mode")
 end
 
 local ok, err = xpcall(check, debug.traceback)

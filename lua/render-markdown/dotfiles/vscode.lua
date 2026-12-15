@@ -130,13 +130,37 @@ local decorate = [[
         apply({ ...args.base, isWholeLine: true }, [new Range(0, 0, end.line, end.character)]);
       }
       const edge = markdownEdge(editor.document);
+      const limit = "max-width:calc(" + edge +
+        "); .editor-scrollable:has(&) { container-type:inline-size; }";
       for (const {style, ranges} of groups) {
         // The whole-line overlay has an inline width of 100%. Constrain it
         // without changing the document, the glyphs or Monaco's line breaks.
-        const band = style.isWholeLine ? { ...style, border: "none; max-width:calc(" + edge +
-          "); .editor-scrollable:has(&) { container-type:inline-size; }" } : style;
+        const band = style.isWholeLine ? { ...style, border: "none; " + limit } : style;
         apply(band, ranges.map(([r,a,s,b]) => new Range(r,a,s,b)));
       }
+      // A font glyph leaves a gap between rows and only appears before the
+      // first wrapped segment. Whole-line overlays span every visual row.
+      const prefixes = [];
+      const spacing = vscode.workspace.getConfiguration("editor", editor.document).get("letterSpacing", 0);
+      const offset = n => spacing ? "calc(" + n + "ch + " + (n * spacing) + "px)" : n + "ch";
+      for (const [r, rails, explicit, indent] of args.quotes ?? []) {
+        if (r === editing || r >= editor.document.lineCount) continue;
+        const line = editor.document.lineAt(r);
+        const stripes = rails.map(([col, x, color]) => {
+          if (explicit) prefixes.push(new Range(r, col, r, col + 1));
+          return "linear-gradient(" + color + "," + color + ") " + offset(x) + " 0 / 0.55ch 100% no-repeat";
+        });
+        apply({isWholeLine: true, border: "none; z-index:1; background:" + stripes.join(",") + "; " + limit},
+              [new Range(r,0,r,0)]);
+        if (!line.text.length) continue;
+        // Monaco gives each visual row its own .view-line. Preserve the
+        // source prefix's width there and indent only the rows without one.
+        apply({textDecoration: "; .view-line:has(:is(&)) > span {" +
+          " padding-inline-start:var(--dotfiles-quote-indent," + offset(indent) + "); }"},
+          [new Range(r,0,r,line.text.length)]);
+      }
+      apply({opacity:"0", textDecoration: "; .view-line:has(:is(&)) { --dotfiles-quote-indent:0px; }"},
+            prefixes);
       // Monaco exposes source positions, not the width of a pane or its
       // soft-wrapped rows. Measure the pane in CSS. The EOL decoration lives
       // only on the last visual row and takes no space in the wrap calculation.
@@ -296,7 +320,7 @@ local function project(view, marks)
 
   -- The Setext marker line is concealed by Neovim. Do not draw a second
   -- band and rule on its otherwise empty source line in VS Code.
-  local concealed_lines, shaded = {}, {}
+  local concealed_lines, shaded, quotes, indents = {}, {}, {}, {}
   for _, mark in ipairs(marks) do
     if mark.opts.conceal_lines then concealed_lines[mark.start_row] = true end
     if mark.opts.hl_eol then shaded[mark.start_row] = true end
@@ -317,6 +341,7 @@ local function project(view, marks)
         -- Nested quotes share one fill. Headings and code keep their own.
         local last = math.min(view.last, math.max(r, s - 1))
         for row = math.max(view.first, r), last do
+          quotes[row] = quotes[row] or {}
           if not shaded[row] and not concealed_lines[row] then
             highlight("RenderMarkdownQuoteBg", row, 0, row, 0, true)
             shaded[row] = true
@@ -334,6 +359,15 @@ local function project(view, marks)
           table.insert(view.labels, { r, label })
         end
         text = ""
+      elseif kind == "quote" then
+        local rails = quotes[r] or {}
+        quotes[r] = rails
+        local source = line(r)
+        local x = vim.fn.strdisplaywidth(source:sub(1, a))
+        local body = source:match("^[ \t]*()", a + 2)
+        indents[r] = math.max(indents[r] or 0, vim.fn.strdisplaywidth(source:sub(1, body - 1)))
+        rails[#rails + 1] = { col(r, a), x, style(hl).color or color(theme.current.quote) }
+        text, hide = "", nil
       elseif kind == "code_language" or kind == "code_border" then
         if kind == "code_border" then text = "" end
         b, hide = #line(r), ""
@@ -366,6 +400,27 @@ local function project(view, marks)
     if hide and b and s == r and b > a then
       table.insert(view.hidden, { r, col(r, a), col(r, b) })
       if hide ~= "" then insert(r, a, hide) end
+    end
+  end
+  -- Lazy continuation lines have no '>' of their own. Inherit the previous
+  -- row's rails without hiding any source characters on the continuation.
+  view.quotes = {}
+  local previous, indent
+  for row = view.first, view.last do
+    local rails = quotes[row]
+    if not rails then
+      previous, indent = nil, nil
+    elseif not concealed_lines[row] then
+      local explicit = #rails > 0
+      if explicit then
+        table.sort(rails, function(a, b) return a[1] < b[1] end)
+        indent = indents[row]
+      else
+        rails = previous or { { 0, 0, color(theme.current.quote) } }
+        indent = indent or 2
+      end
+      previous = rails
+      table.insert(view.quotes, { row, rails, explicit, indent })
     end
   end
   view.tables = vim.tbl_keys(tables)

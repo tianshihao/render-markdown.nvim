@@ -101,3 +101,44 @@ for (const ed of [first, second]) {
   assert.ok(base.isWholeLine && !base.border, "Document canvas must stay full width");
 }
 console.log("PASS Markdown wrap, split editors and stable decorations while typing");
+
+const gold = "#ffcb8b", blue = "#8cf8f7";
+const quotes = [
+  [3, [[0, 0, gold]], true, 2],
+  [4, [[0, 0, gold]], false, 2], // implicit continuation without a leading '>'
+  [5, [[0, 0, gold], [2, 2, blue]], true, 4],
+];
+const quoted = { ...payload, quotes };
+decorate(vscode, quoted);
+for (const ed of [first, second]) {
+  const entries = [...ed.applied.entries()];
+  const rails = entries.filter(([style]) => style.border?.includes("linear-gradient"));
+  assert.equal(rails.length, 2);
+  const [[outer, lines], [nested]] = rails;
+  assert.deepEqual(lines.map(r => r.start.line), [3, 4]);
+  assert.ok(outer.isWholeLine && outer.border.includes("0ch 0 / 0.55ch 100% no-repeat"));
+  assert.ok(nested.border.includes(blue) && nested.border.includes("2ch 0 / 0.55ch 100%"));
+  const [, markers] = entries.find(([s]) => s.opacity === "0" && !s.letterSpacing);
+  assert.deepEqual(markers.map(r => [r.start.line, r.start.character, r.end.character]),
+    [[3,0,1], [5,0,1], [5,2,3]]);
+  const indents = entries.filter(([s]) => s.textDecoration?.includes("padding-inline-start"));
+  assert.equal(indents.length, 2);
+  for (const [style, ranges] of indents) {
+    assert.ok(style.textDecoration.includes(".view-line:has("));
+    assert.ok(style.textDecoration.includes(ranges[0].start.line === 5 ? "4ch" : "2ch"));
+    assert.ok(ranges.every(r => r.end.character === text.length));
+  }
+}
+config.letterSpacing = 1.5;
+decorate(vscode, quoted);
+assert.ok([...first.applied.keys()].some(t => t.textDecoration?.includes("calc(4ch + 6px)")));
+assert.ok([...first.applied.keys()].some(t => t.border?.includes("calc(2ch + 3px) 0 / 0.55ch")));
+decorate(vscode, { ...quoted, editing: 5 });
+for (const [style, ranges] of first.applied) {
+  if (style.border?.includes("linear-gradient") || style.textDecoration?.includes("--dotfiles-quote-indent")) {
+    assert.ok(ranges.every(r => r.start.line !== 5), "Quote decoration hides editable Markdown");
+  }
+}
+decorate(vscode, payload);
+assert.ok(![...first.applied.keys()].some(t => t.border?.includes("linear-gradient")));
+console.log("PASS continuous quote rails, wrapped indentation and insert mode");
