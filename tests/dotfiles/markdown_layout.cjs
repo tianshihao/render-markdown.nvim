@@ -119,6 +119,9 @@ for (const ed of [first, second]) {
   const entries = [...ed.applied.entries()];
   const rails = entries.filter(([style]) => style.border?.includes("linear-gradient"));
   assert.equal(rails.length, 2);
+  for (const [style] of rails) {
+    assert.match(style.border, /pointer-events:\s*none;/, "Quote overlays must pass mouse clicks to the editor");
+  }
   const [[outer, lines], [nested]] = rails;
   assert.deepEqual(lines.map(r => r.start.line), [3, 4]);
   assert.ok(outer.isWholeLine && outer.border.includes("0ch 0 / 0.55ch 100% no-repeat"));
@@ -146,7 +149,7 @@ for (const [style, ranges] of first.applied) {
 }
 decorate(vscode, payload);
 assert.ok(![...first.applied.keys()].some(t => t.border?.includes("linear-gradient")));
-console.log("PASS continuous quote rails, wrapped indentation and insert mode");
+console.log("PASS continuous quote rails, mouse passthrough, wrapped indentation and insert mode");
 
 const long = "长说明 ".repeat(32) + "end";
 const cell = (text, width = text.length) => ({text, width});

@@ -260,7 +260,8 @@ local decorate = [[
           if (explicit) prefixes.push(new Range(r, col, r, col + 1));
           return "linear-gradient(" + color + "," + color + ") " + offset(x) + " 0 / 0.55ch 100% no-repeat";
         });
-        apply({isWholeLine: true, border: "none; z-index:1; background:" + stripes.join(",") + "; " + limit},
+        // The rail overlay spans the whole row, including the clickable text.
+        apply({isWholeLine: true, border: "none; z-index:1; pointer-events:none; background:" + stripes.join(",") + "; " + limit},
               [new Range(r,0,r,0)]);
         if (!line.text.length) continue;
         // Monaco gives each visual row its own .view-line. Preserve the
