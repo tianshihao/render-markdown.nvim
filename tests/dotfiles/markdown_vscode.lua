@@ -130,6 +130,40 @@ local function check()
   assert(vim.wait(1000, function() return hidden(#lines - 1, 0) end), "Offscreen bold not updated")
   assert(#payload.labels == 0, "Offscreen labels kept")
   assert(vim.deep_equal(lines, api.nvim_buf_get_lines(buf, 0, -1, false)), "Markdown source changed")
+
+  local long = ("中文说明 "):rep(20) .. "结尾"
+  local source = {
+    "| 项目 | 说明 | 数量 |", "| :--- | :---: | ---: |",
+    "| **粗体** | " .. long .. " | 12 |",
+    [[| A\|B | [文档😀](https://example.com/long/path) | |]],
+    "", "**outside**",
+  }
+  api.nvim_buf_set_lines(buf, 0, -1, false, source)
+  require("render-markdown.dotfiles.vscode").scroll(buf, 0, #source - 1)
+  assert(vim.wait(1000, function() return payload.tables and payload.tables[1] end), "Missing table")
+  local block = payload.tables[1]
+  assert(vim.deep_equal(block.align, { "left", "center", "right" }))
+  local a, b = block.rows[3].cells, block.rows[4].cells
+  assert(a[1].text == "粗体" and a[1].fontWeight == "bold", vim.inspect(a[1]))
+  assert(a[2].text == long and a[2].width == vim.fn.strdisplaywidth(long))
+  assert(b[1].text == "A|B" and b[2].text == "文档😀" and b[3].text == "", vim.inspect(b))
+  assert(b[2].width == vim.fn.strdisplaywidth("文档😀"))
+  assert(hidden(5, 0), "Lost inline rendering outside the table")
+  for _, list in ipairs({ payload.hidden, payload.inserts }) do
+    for _, span in ipairs(list) do assert(span[1] > 3, "Duplicated cell decoration") end
+  end
+  assert(vim.deep_equal(source, api.nvim_buf_get_lines(buf, 0, -1, false)), "Table source changed")
+
+  -- Scrolling past the header must not change the width of a column with
+  -- a long link outside the prefetch window.
+  local tall = { source[1], source[2], source[4] }
+  for i = 1, 95 do tall[#tall + 1] = "| A | B | C |" end
+  api.nvim_buf_set_lines(buf, 0, -1, false, tall)
+  require("render-markdown.dotfiles.vscode").scroll(buf, 94, 97)
+  assert(vim.wait(1000, function()
+    return payload.first and payload.first > 2 and payload.tables[1] and #payload.tables[1].rows == #tall
+  end), "No complete table when scrolling")
+  assert(payload.tables[1].rows[3].cells[2].text == "文档😀", "Offscreen URL changed column width")
 end
 
 local ok, err = xpcall(check, debug.traceback)

@@ -21,3 +21,13 @@ first row and the other visual rows use a hanging indent. Enter insert
 mode to expose the original markers. In native clients, repeated markers
 use the space reserved by `breakindent` on lines with an explicit prefix.
 The source text, fenced examples and unquoted paragraphs must stay intact.
+
+For VS Code tables, run `nvim --headless -u NONE -i NONE -n -l tests/dotfiles/markdown_tables.lua`
+from the fork root. In a Markdown file, try a standalone table with three
+or four columns, long Chinese and English descriptions, a link and an
+escaped pipe. Resize the editor and split it. Columns should share the same
+boundaries across all wrapped rows and stay within the Markdown wrap width.
+Short tables keep their natural width. A cell that cannot fit in the
+source row's height shows an ellipsis. Hover for the row contents or enter
+insert mode to see the original line. Nested, malformed and very large
+tables (over 512 rows, 32 columns or 128 KiB) retain their source layout.

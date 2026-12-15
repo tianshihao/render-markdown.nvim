@@ -5,6 +5,7 @@ local M = {}
 local api = vim.api
 local Context = require("render-markdown.request.context")
 local theme = require("render-markdown.dotfiles.theme")
+local pipe_tables = require("render-markdown.dotfiles.tables")
 local views = setmetatable({}, { __mode = "k" })
 
 -- Only structured decoration data crosses the bridge. Editor ranges use UTF-16.
@@ -102,6 +103,114 @@ local decorate = [[
     const extra = Number.isFinite(spacing) ? columns * spacing : 0;
     return "min(" + pane + ", " + columns + "ch + " + extra + "px)";
   }
+  // Share one column layout across the table. Short columns keep their
+  // natural widths. Longer ones share the space left after a small minimum.
+  // CSS resolves the actual width separately in every split.
+  function tableColumns(table, edge, offset) {
+    const sizes = table.align.map(() => 4);
+    for (const row of table.rows) {
+      if (row.kind === "rule") continue;
+      row.cells.forEach((cell, i) => sizes[i] = Math.max(sizes[i], cell.width + 2));
+    }
+    const min = sizes.map(n => Math.min(n, 11));
+    const sum = xs => xs.reduce((a,b) => a+b, 0);
+    const total = sum(sizes), base = sum(min);
+    const width = "min(" + edge + ", " + offset(total) + ")";
+    const start = "min(" + width + ", " + offset(base) + ")";
+    const spare = "max(0px, " + width + " - " + offset(base) + ")";
+    function part(a,b) {
+      return "calc(" + start + " * " + a/base + " + " + spare + " * " + b/(total-base || 1) + ")";
+    }
+    let a = 0, b = 0;
+    const columns = sizes.map((size,i) => {
+      const column = {left:part(a,b), width:part(min[i],size-min[i])};
+      a += min[i];
+      b += size-min[i];
+      return column;
+    });
+    return {width, columns};
+  }
+  function drawTables(editor, edge, offset, apply) {
+    let slot = 0;
+    for (const table of tables) {
+      const {width, columns} = tableColumns(table, edge, offset);
+      const colors = args.tableColors;
+      for (const row of table.rows) {
+        const r = row.row;
+        if (r < first || r > last || r >= editor.document.lineCount) continue;
+        const id = "--rm-table-" + slot++;
+        if (r === editing) continue;
+        const text = editor.document.lineAt(r).text;
+        if (!text) continue;
+        // Monaco measures wrapping on the source before adding decorations.
+        // Anchor to its first and last actual visual rows, not an estimated
+        // line count. Use editor-local, viewport-bounded names in split panes.
+        const top = id + "-s", bottom = id + "-e";
+        const anchor = (name,a,b) => apply({
+          border: "none; anchor-name:" + name + "; @supports (anchor-scope:all) {" +
+            " .lines-content:has(&) {anchor-scope:all;" + name + ":1;}" +
+            " .editor-scrollable:has(&) {container-type:inline-size;} }"
+        }, [new Range(r,a,r,b)]);
+        const firstEnd = text.codePointAt(0) > 65535 ? 2 : 1;
+        anchor(top,0,firstEnd);
+        anchor(bottom,text.length - (/[\uDC00-\uDFFF]$/.test(text) ? 2 : 1),text.length);
+        // If an endpoint is scrolled out or anchors are unsupported, keep
+        // the source visible. Hover exposes the full row even in a tiny split.
+        const visible = "var(" + top + ",0) * var(" + bottom + ",0)";
+        const source = {range:new Range(r,0,r,text.length)};
+        if (row.kind !== "rule") {
+          const hover = new vscode.MarkdownString();
+          row.cells.forEach((cell,i) => {
+            if (i) hover.appendMarkdown("\n\n");
+            if (row.kind === "body") hover.appendText(table.rows[0].cells[i].text + " · ");
+            hover.appendText(cell.text);
+          });
+          source.hoverMessage = hover;
+        }
+        apply({opacity:"calc(1 - " + visible + ")"}, [source]);
+        const rule = row.kind === "rule", head = row.kind === "head";
+        const stroke = head || rule ? colors.head : colors.row;
+        const ink = "linear-gradient(" + stroke + "," + stroke + ") ";
+        const grid = columns.map(c => ink + c.left + " top / 2px 100% no-repeat");
+        grid.push(ink + "right top / 2px 100% no-repeat");
+        if (rule) grid.push(ink + "center / 100% 1px no-repeat");
+        apply({isWholeLine:true, border:"none; max-width:calc(" + width + "); opacity:calc(.72 * " +
+          visible + "); background:" + grid.join(",")}, [new Range(r,0,r,0)]);
+        if (rule) continue;
+        // Measure the complete height of a logical row once, including soft
+        // wraps. Keep cell text inside it without moving the following row.
+        const bounds = "position:fixed!important; left:0; width:100cqw; container-type:size;" +
+          " top:anchor(" + top + " top,100%)!important;" +
+          " bottom:anchor(" + bottom + " bottom,anchor(" + top + " bottom,100%))!important;";
+        apply({textDecoration:"; @supports (anchor-scope:all) { .view-line:has(:is(&)) > span {" +
+          bounds + "} }"}, [new Range(r,0,r,firstEnd)]);
+        const cells = row.cells.map((cell,i) => {
+          // CJK fallback glyphs take 1em rather than the grid's two cells.
+          // Leave room for whole English words near a wrap boundary.
+          const wide = (cell.text.match(/[\u3000-\u9fff\uac00-\ud7a3\uff01-\uff60]/g) || []).length;
+          const slack = cell.width > 20 && /[a-z] [a-z]/i.test(cell.text) ? 1.12 : 1;
+          const size = "(" + offset(Math.max(0,cell.width - wide*2)) + " + " + wide + "em)";
+          const inner = "max(1ch, " + columns[i].width + " - 1.2ch)";
+          const need = "round(up, " + size + " * " + slack + " / " + inner + ", 1)";
+          const count = "max(1, min(" + need + ", round(down, 100cqh / 1em, 1)))";
+          const box = "none; position:absolute; left:" + columns[i].left + "; top:0; bottom:0;" +
+            " opacity:calc(" + visible + "); pointer-events:none; padding-inline:0.55ch;" +
+            " box-sizing:border-box; overflow:hidden; white-space:normal; overflow-wrap:anywhere;" +
+            " display:-webkit-box!important; -webkit-box-orient:vertical; -webkit-line-clamp:" + count +
+            "; line-height:min(1lh, 100cqh / " + count + "); text-align:" + table.align[i] + ";";
+          const before = {
+            contentText: cell.text || "\u00a0",
+            color: cell.color || (head ? colors.head : colors.text),
+            fontWeight: head ? "bold" : cell.fontWeight, fontStyle: cell.fontStyle,
+            width: columns[i].width,
+            textDecoration: box
+          };
+          return { range:new Range(r,0,r,0), renderOptions:{before} };
+        });
+        apply({}, cells);
+      }
+    }
+  }
   function draw(editor) {
     const old = views.get(editor);
     const used = new Set();
@@ -143,6 +252,7 @@ local decorate = [[
       const prefixes = [];
       const spacing = vscode.workspace.getConfiguration("editor", editor.document).get("letterSpacing", 0);
       const offset = n => spacing ? "calc(" + n + "ch + " + (n * spacing) + "px)" : n + "ch";
+      if (tables.length) drawTables(editor, edge, offset, apply);
       for (const [r, rails, explicit, indent] of args.quotes ?? []) {
         if (r === editing || r >= editor.document.lineCount) continue;
         const line = editor.document.lineAt(r);
@@ -178,14 +288,6 @@ local decorate = [[
         apply({after: {fontStyle:"normal"}}, ends);
       }
       const cjk = /[\u3000-\u9fff\uac00-\ud7a3\uff01-\uff60]+/g;
-      const wide = [];
-      for (const r of tables) {
-        if (r === editing || r >= editor.document.lineCount) continue;
-        // CJK fallback glyphs occupy 1em, but the table expects two cells.
-        for (const m of editor.document.lineAt(r).text.matchAll(cjk))
-          wide.push(new Range(r,m.index,r,m.index+m[0].length));
-      }
-      apply({letterSpacing:"calc(2ch - 1em)"}, wide);
       const narrow = [], full = [];
       for (const [r,a,b] of hidden) {
         if (r === editing || r >= editor.document.lineCount) continue;
@@ -202,17 +304,7 @@ local decorate = [[
       apply({}, inserts.filter(([r]) => r !== editing).map(([r,c,before]) => ({
         range: new Range(r,c,r,c), renderOptions: { before }
       })));
-      function layout() {
-        draw(editor);
-        // A different wrap column creates new decoration types. Release the
-        // old ones once no visible editor is using them.
-        for (const [id, type] of types) {
-          if (!window.visibleTextEditors.some(ed => views.get(ed)?.used.has(type))) {
-            type.dispose();
-            types.delete(id);
-          }
-        }
-      }
+      const layout = () => draw(editor);
       views.set(editor, {buf,first,last,used,sent,layout,draw});
       for (const [type, ranges] of pending) {
         const signature = JSON.stringify(ranges);
@@ -224,7 +316,20 @@ local decorate = [[
     } else views.delete(editor);
     if (old) {
       clearTimeout(old.timer);
-      for (const type of old.used) if (!used.has(type)) editor.setDecorations(type, []);
+      let prune = false;
+      for (const type of old.used) {
+        if (used.has(type)) continue;
+        editor.setDecorations(type, []);
+        prune = true;
+      }
+      // Both table edits and wrap settings can change column-dependent
+      // styles. Release them only after all splits have stopped using them.
+      if (prune) for (const [id, type] of types) {
+        if (!window.visibleTextEditors.some(ed => views.get(ed)?.used.has(type))) {
+          type.dispose();
+          types.delete(id);
+        }
+      }
     }
   }
   for (const editor of window.visibleTextEditors) {
@@ -291,7 +396,7 @@ local function project(view, marks)
   local function col(row, byte)
     return vim.str_utfindex(line(row), "utf-16", byte, false)
   end
-  local groups, tables, positions = {}, {}, {}
+  local groups, positions = {}, {}
   local function highlight(name, r, a, s, b, whole)
     if not groups[name] then
       groups[name] = { style = style(name, whole), ranges = {} }
@@ -387,12 +492,7 @@ local function project(view, marks)
           text = "" -- the custom marker already retains its separating space
         end
       elseif o.virt_text_pos == "overlay" then
-        if kind == "table_border" then
-          tables[r] = true
-          b = b or #line(r)
-        else
-          b = a + vim.fn.strdisplaywidth(text)
-        end
+        b = a + vim.fn.strdisplaywidth(text)
         hide = ""
       end
       if text ~= "" then insert(r, a, text, hl) end
@@ -423,7 +523,6 @@ local function project(view, marks)
       table.insert(view.quotes, { row, rails, explicit, indent })
     end
   end
-  view.tables = vim.tbl_keys(tables)
 end
 
 -- Parse the editor viewport with a margin so normal scrolling needs no RPC.
@@ -441,8 +540,16 @@ local function parse(ctx)
     view.base = { color = color(theme.current.fg), backgroundColor = color(theme.current.bg) }
   end
   local original = context.view.ranges
-  context.view.ranges = { { first, last + 1 } }
-  parser:parse({ first, last + 1 })
+  -- Measure complete tables, including hidden inline link targets outside
+  -- the prefetch margin. Only draw rows in the requested viewport.
+  view.tables = pipe_tables.collect(ctx, first, last)
+  local top, finish = first, last
+  for _, block in ipairs(view.tables) do
+    top = math.min(top, block.rows[1].row)
+    finish = math.max(finish, block.rows[#block.rows].row)
+  end
+  context.view.ranges = { { top, finish + 1 } }
+  parser:parse({ top, finish + 1 })
   local marks = {}
   local function collect(c, language)
     vim.list_extend(marks, require("render-markdown.handler." .. language).parse(c))
@@ -460,6 +567,10 @@ local function parse(ctx)
   vim.list_extend(marks, require("render-markdown.dotfiles.heading_details").parse(ctx))
   context.view.ranges = original
   project(view, marks)
+  if #view.tables > 0 then
+    view.tableColors = { head = color(theme.current.heading), row = color(theme.current.row), text = color(theme.current.fg) }
+    pipe_tables.prepare(view)
+  end
   views[context] = view
   return {}
 end
@@ -488,6 +599,8 @@ function M.configure(opts)
   -- The plugin's leading-edge throttle can miss the last key before Esc.
   -- The editor bridge already skips unchanged decoration groups.
   opts.debounce = 0
+  -- Native virtual padding and pipe glyphs cannot follow Monaco soft wraps.
+  opts.pipe_table = { enabled = false }
   opts.change_events = { "BufWinEnter" }
   -- Inline injections must be processed before block layout (tables, callouts).
   opts.custom_handlers = {

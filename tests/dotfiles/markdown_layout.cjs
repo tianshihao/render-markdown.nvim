@@ -1,4 +1,4 @@
-// Run with node tests/markdown_layout.cjs. Exercise the JS sent to VS Code.
+// Run with node tests/dotfiles/markdown_layout.cjs. Exercise the JS sent to VS Code.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -24,6 +24,11 @@ function editor() {
 const first = editor(), second = editor();
 const config = { wordWrap: "wordWrapColumn", wordWrapColumn: 73 };
 const vscode = {
+  MarkdownString: class {
+    value = "";
+    appendText(value) { this.value += value; }
+    appendMarkdown(value) { this.value += value; }
+  },
   Range: class {
     constructor(a,b,c,d) {
       this.start = c === undefined ? a : { line: a, character: b };
@@ -142,3 +147,55 @@ for (const [style, ranges] of first.applied) {
 decorate(vscode, payload);
 assert.ok(![...first.applied.keys()].some(t => t.border?.includes("linear-gradient")));
 console.log("PASS continuous quote rails, wrapped indentation and insert mode");
+
+const long = "长说明 ".repeat(32) + "end";
+const cell = (text, width = text.length) => ({text, width});
+const table = {
+  align: ["left", "center", "right"],
+  rows: [
+    {row:0, kind:"head", cells:[cell("Name"),cell("Details"),cell("Size")]},
+    {row:1, kind:"rule", cells:[cell("----"),cell(":---:"),cell("---:")]},
+    {row:2, kind:"body", cells:[cell("A|B"),cell(long,163),cell("200")]},
+  ],
+};
+const tabular = { ...payload, groups:[], labels:[], first:0, last:7,
+  tableColors:{head:"#afc6ff",row:"#aaaaaa",text:"#ffffff"}, tables:[table] };
+const grids = ed => [...ed.applied.keys()].filter(t => t.border?.includes("linear-gradient"));
+const items = ed => [...ed.applied.values()].flat();
+const cells = ed => items(ed).filter(v => v.renderOptions?.before);
+Object.assign(config, {wordWrap:"bounded", wordWrapColumn:80, letterSpacing:0});
+decorate(vscode, tabular);
+for (const ed of [first,second]) {
+  const rails = grids(ed);
+  assert.equal(rails.length, 3);
+  for (const type of rails) {
+    assert.ok(type.isWholeLine && type.border.includes("100cqw - 2ch, 80ch"));
+    assert.equal(type.border.match(/2px 100% no-repeat/g).length, 4);
+  }
+  assert.equal(rails.filter(t => t.border.includes("100% 1px no-repeat")).length, 1);
+  const anchors = [...ed.applied.keys()].filter(t => t.border?.includes("anchor-name:"));
+  assert.equal(anchors.length, 6);
+  assert.equal(ed.applied.get(anchors[5])[0].end.character, text.length);
+  const before = cells(ed).map(item => item.renderOptions.before);
+  assert.equal(before.length, 6);
+  assert.equal(before[4].contentText, long);
+  assert.ok(items(ed).some(item => item.hoverMessage?.value.includes("Details · " + long)));
+  for (const [i, alignment] of table.align.entries()) {
+    assert.equal(before[i].width, before[i+3].width);
+    assert.ok(before[i+3].textDecoration.includes("text-align:" + alignment));
+    assert.ok(before[i+3].textDecoration.includes("100cqh"));
+  }
+}
+const original = grids(first);
+config.wordWrapColumn = 48;
+change({affectsConfiguration: key => key === "editor.wordWrapColumn"});
+assert.ok(original.every(t => t.disposed));
+for (const ed of [first,second]) assert.ok(grids(ed).every(t => !t.disposed && t.border.includes("48ch")));
+decorate(vscode, {...tabular, editing:2});
+for (const ed of [first,second]) {
+  assert.equal(cells(ed).length, 3);
+  assert.ok(items(ed).every(v => (v.range ?? v).start.line !== 2), "Edited table row is still decorated");
+}
+decorate(vscode, payload);
+assert.ok(!grids(first).length && !grids(second).length);
+console.log("PASS wrapped table grids, shared columns, hover, resizing and insert mode");
