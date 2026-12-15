@@ -698,6 +698,8 @@ require('render-markdown').setup({
     render = {
         -- Whether to render when window is in diff-mode.
         diff = false,
+        -- Whether to keep rendering when the window scrolls horizontally.
+        horizontal_scroll = false,
     },
     pipe_table = {
         -- Turn on / off pipe table rendering.

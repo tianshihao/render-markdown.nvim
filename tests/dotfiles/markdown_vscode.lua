@@ -164,6 +164,27 @@ local function check()
     return payload.first and payload.first > 2 and payload.tables[1] and #payload.tables[1].rows == #tall
   end), "No complete table when scrolling")
   assert(payload.tables[1].rows[3].cells[2].text == "文档😀", "Offscreen URL changed column width")
+
+  -- vscode-neovim scrolls its nowrap window even when VS Code wraps the text.
+  vim.o.columns = 300
+  local paragraph = ("正文"):rep(100) .. "尾"
+  api.nvim_buf_set_lines(buf, 0, -1, false, { "## Heading", "", "> Quote", "", paragraph })
+  vim.wo.wrap = false
+  api.nvim_win_set_cursor(0, { 5, 0 })
+  local bridge = require("render-markdown.dotfiles.vscode")
+  bridge.scroll(buf, 0, 4)
+  assert(vim.wait(1000, function() return payload.quotes and #payload.quotes == 1 end), "Missing initial quote")
+  local before = clears
+  for _, key in ipairs({ "End", "Home" }) do
+    vim.cmd('execute "normal! \\<' .. key .. '>"')
+    vim.cmd("redraw!")
+    assert((vim.fn.winsaveview().leftcol > 0) == (key == "End"), "Unexpected scroll after " .. key)
+    local previous = payload
+    render.render({ buf = buf })
+    assert(vim.wait(1000, function() return payload ~= previous end), "No update after " .. key)
+    assert(clears == before and payload.groups, "Cleared decorations after " .. key)
+    assert(payload.quotes[1][1] == 2 and payload.labels[1][1] == 0, "Lost quote or heading after " .. key)
+  end
 end
 
 local ok, err = xpcall(check, debug.traceback)

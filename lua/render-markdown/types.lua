@@ -304,6 +304,7 @@
 
 ---@class (exact) render.md.render.UserConfig
 ---@field diff? boolean
+---@field horizontal_scroll? boolean
 
 ---@class (exact) render.md.sign.UserConfig
 ---@field enabled? boolean

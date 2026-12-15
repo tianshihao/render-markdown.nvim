@@ -1797,11 +1797,14 @@ M.render = {}
 
 ---@class (exact) render.md.render.Config
 ---@field diff boolean
+---@field horizontal_scroll boolean
 
 ---@type render.md.render.Config
 M.render.default = {
     -- Whether to render when window is in diff-mode.
     diff = false,
+    -- Whether to keep rendering when the window scrolls horizontally.
+    horizontal_scroll = false,
 }
 
 ---@return render.md.Schema
@@ -1810,6 +1813,7 @@ function M.render.schema()
     return {
         record = {
             diff = { type = 'boolean' },
+            horizontal_scroll = { type = 'boolean' },
         },
     }
 end

@@ -600,6 +600,8 @@ function M.configure(opts)
   -- The plugin's leading-edge throttle can miss the last key before Esc.
   -- The editor bridge already skips unchanged decoration groups.
   opts.debounce = 0
+  -- VS Code wraps independently of the hidden Neovim window's left column.
+  opts.render = { horizontal_scroll = true }
   -- Native virtual padding and pipe glyphs cannot follow Monaco soft wraps.
   opts.pipe_table = { enabled = false }
   opts.change_events = { "BufWinEnter" }
