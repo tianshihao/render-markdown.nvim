@@ -9,7 +9,11 @@ let split, change, edit;
 const uri = "file:///example.md";
 const text = "## " + "长标题 😀 ".repeat(25);
 const end = { line: 0, character: text.length };
-const document = { uri, lineCount: 8, lineAt: line => ({ text, range: { end: line ? {...end, line} : end } }) };
+const quoteText = "> " + "\u4e2d\u6587\u{1f642}".repeat(40);
+const rowText = line => line === 3 ? quoteText : line === 7 ? ">" : text;
+const document = { uri, lineCount: 8, lineAt: line => ({
+  text: rowText(line), range: { end: line ? {line, character: rowText(line).length} : end }
+}) };
 function editor() {
   return {
     document, visibleRanges: [], applied: new Map(), writes: 0,
@@ -112,6 +116,7 @@ const quotes = [
   [3, [[0, 0, gold]], true, 2],
   [4, [[0, 0, gold]], false, 2], // implicit continuation without a leading '>'
   [5, [[0, 0, gold], [2, 2, blue]], true, 4],
+  [7, [[0, 0, gold]], true, 1], // empty quoted paragraph
 ];
 const quoted = { ...payload, quotes };
 decorate(vscode, quoted);
@@ -122,19 +127,22 @@ for (const ed of [first, second]) {
   for (const [style] of rails) {
     assert.match(style.border, /pointer-events:\s*none;/, "Quote overlays must pass mouse clicks to the editor");
   }
-  const [[outer, lines], [nested]] = rails;
-  assert.deepEqual(lines.map(r => r.start.line), [3, 4]);
+  const [[outer, lines], [nested, nestedLines]] = rails;
+  assert.deepEqual(lines.map(r => [r.start.line, r.start.character, r.end.line, r.end.character]),
+    [[3,0,3,quoteText.length], [4,0,4,text.length], [7,0,7,1]],
+    "Whole-line rails need the full UTF-16 range to reach Monaco's wrapped view rows");
+  assert.equal(nestedLines[0].end.character, text.length);
   assert.ok(outer.isWholeLine && outer.border.includes("0ch 0 / 0.55ch 100% no-repeat"));
   assert.ok(nested.border.includes(blue) && nested.border.includes("2ch 0 / 0.55ch 100%"));
   const [, markers] = entries.find(([s]) => s.opacity === "0" && !s.letterSpacing);
   assert.deepEqual(markers.map(r => [r.start.line, r.start.character, r.end.character]),
-    [[3,0,1], [5,0,1], [5,2,3]]);
+    [[3,0,1], [5,0,1], [5,2,3], [7,0,1]]);
   const indents = entries.filter(([s]) => s.textDecoration?.includes("padding-inline-start"));
-  assert.equal(indents.length, 2);
+  assert.equal(indents.length, 3);
   for (const [style, ranges] of indents) {
     assert.ok(style.textDecoration.includes(".view-line:has("));
-    assert.ok(style.textDecoration.includes(ranges[0].start.line === 5 ? "4ch" : "2ch"));
-    assert.ok(ranges.every(r => r.end.character === text.length));
+    assert.ok(style.textDecoration.includes(({5:"4ch", 7:"1ch"})[ranges[0].start.line] ?? "2ch"));
+    assert.ok(ranges.every(r => r.end.character === rowText(r.start.line).length));
   }
 }
 config.letterSpacing = 1.5;

@@ -260,9 +260,11 @@ local decorate = [[
           if (explicit) prefixes.push(new Range(r, col, r, col + 1));
           return "linear-gradient(" + color + "," + color + ") " + offset(x) + " 0 / 0.55ch 100% no-repeat";
         });
-        // The rail overlay spans the whole row, including the clickable text.
+        // Keep the full source range intersecting the viewport even when
+        // only a wrapped continuation is visible. The whole-line decoration
+        // can then paint each visible segment without intercepting clicks.
         apply({isWholeLine: true, border: "none; z-index:1; pointer-events:none; background:" + stripes.join(",") + "; " + limit},
-              [new Range(r,0,r,0)]);
+              [new Range(r,0,r,line.text.length)]);
         if (!line.text.length) continue;
         // Monaco gives each visual row its own .view-line. Preserve the
         // source prefix's width there and indent only the rows without one.
