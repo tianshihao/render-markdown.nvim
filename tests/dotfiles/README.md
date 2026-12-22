@@ -24,7 +24,7 @@ In VS Code, the quote chrome is a continuous rail and a subtle background;
 the quoted content keeps its own list hierarchy, emphasis, links and code.
 Wrapped list rows align to their item text. A dotted outline number such as
 `1.1` is indented only under a matching ordered parent in the same quote.
-This is a visual convention, not rewritten Markdown.
+Native Neovim clients also indent dotted outline labels under a matching ordered item. This is a visual convention, not rewritten Markdown. Run the native grid regression with `nvim --headless -l tests/dotfiles/markdown_native_quote_lists.lua` using the active dotfiles configuration.
 A prose link rendered on one visual row shows only its warm-coral underlined label.
 A link-only unordered list item uses a right arrow; ordinary list items
 keep their bullet.

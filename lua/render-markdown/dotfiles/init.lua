@@ -141,7 +141,7 @@ function M.options()
       background_inset = 0,
       highlight_language = "RenderMarkdownCodeFallback",
     },
-    custom_handlers = { markdown = require("render-markdown.dotfiles.heading_details") },
+    custom_handlers = { markdown = require("render-markdown.dotfiles.native_quote_lists") },
   }
   if vim.g.vscode then
     require("render-markdown.dotfiles.vscode").configure(opts)
