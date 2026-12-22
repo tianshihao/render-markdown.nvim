@@ -79,7 +79,7 @@ local decorate = [[
     vscode.workspace.onDidChangeConfiguration(event => {
       for (const ed of window.visibleTextEditors) {
         const view = state.views.get(ed);
-        if (view?.layout && ["editor.wordWrap", "editor.wordWrapColumn", "editor.letterSpacing"]
+        if (view?.layout && ["editor.wordWrap", "editor.wordWrapColumn", "editor.letterSpacing", "editor.minimap", "editor.scrollbar.verticalScrollbarSize"]
               .some(key => event.affectsConfiguration(key, ed.document))) view.layout();
       }
     });
@@ -98,7 +98,14 @@ local decorate = [[
     const mode = config.get("wordWrap");
     const columns = config.get("wordWrapColumn");
     const spacing = config.get("letterSpacing", 0);
-    const pane = "100cqw - 2ch";
+    // The scrollable element can extend underneath a right-side minimap.
+    // Leave it a bounded gutter; keep the same safe edge for bands and grids.
+    const minimap = config.get("minimap.enabled", true) && config.get("minimap.side", "right") === "right";
+    const scale = config.get("minimap.scale", 1);
+    const maxColumn = config.get("minimap.maxColumn", 120);
+    const scrollbar = config.get("scrollbar.verticalScrollbarSize", 14);
+    const mapGutter = minimap ? " - min(" + (14 * scale) + "cqw, " + (maxColumn * scale + 8) + "px)" : "";
+    const pane = "max(1ch, 100cqw - 2ch - " + scrollbar + "px" + mapGutter + ")";
     if ((mode !== "wordWrapColumn" && mode !== "bounded") || !Number.isInteger(columns)) return pane;
     const extra = Number.isFinite(spacing) ? columns * spacing : 0;
     return "min(" + pane + ", " + columns + "ch + " + extra + "px)";
@@ -148,8 +155,8 @@ local decorate = [[
         const top = id + "-s", bottom = id + "-e";
         const anchor = (name,a,b) => apply({
           border: "none; anchor-name:" + name + "; @supports (anchor-scope:all) {" +
-            " .lines-content:has(&) {anchor-scope:all;" + name + ":1;}" +
-            " .editor-scrollable:has(&) {container-type:inline-size;} }"
+            " .lines-content:has(&) {" + name + ":1;}" +
+            " .editor-scrollable:has(&) {container-type:inline-size; anchor-scope:all;} }"
         }, [new Range(r,a,r,b)]);
         const firstEnd = text.codePointAt(0) > 65535 ? 2 : 1;
         anchor(top,0,firstEnd);
@@ -174,16 +181,23 @@ local decorate = [[
         const grid = columns.map(c => ink + c.left + " top / 2px 100% no-repeat");
         grid.push(ink + "right top / 2px 100% no-repeat");
         if (rule) grid.push(ink + "center / 100% 1px no-repeat");
-        apply({isWholeLine:true, border:"none; max-width:calc(" + width + "); opacity:calc(.72 * " +
-          visible + "); background:" + grid.join(",")}, [new Range(r,0,r,0)]);
-        if (rule) continue;
-        // Measure the complete height of a logical row once, including soft
-        // wraps. Keep cell text inside it without moving the following row.
-        const bounds = "position:fixed!important; left:0; width:100cqw; container-type:size;" +
+        // The position is based on Monaco's first and last visual rows,
+        // not the height of the unwrapped source.
+        // Grid and labels both use this row container's width and height.
+        const bounds = "position:fixed!important; left:0;" +
+          " width:100cqw; container-type:size;" +
           " top:anchor(" + top + " top,100%)!important;" +
           " bottom:anchor(" + bottom + " bottom,anchor(" + top + " bottom,100%))!important;";
-        apply({textDecoration:"; @supports (anchor-scope:all) { .view-line:has(:is(&)) > span {" +
-          bounds + "} }"}, [new Range(r,0,r,firstEnd)]);
+        const border = "pointer-events:none; position:absolute; inset:0 auto 0 0;" +
+          " width:calc(" + width + "); opacity:calc(.72 * " + visible + ");" +
+          " box-sizing:border-box; background:" + grid.join(",") + ";";
+        const edges = (head ? " border-top:1px solid " + colors.head + ";" : "") +
+          (row === table.rows[table.rows.length - 1] ? " border-bottom:1px solid " + colors.head + ";" : "");
+        apply({textDecoration:"; @supports (anchor-scope:all) {" +
+          " .view-line:has(:is(&)) > span {" + bounds + "}" +
+          ' .view-line:has(:is(&)) > span::before {content:"";' + border + edges + "}" +
+          " }"}, [new Range(r,0,r,firstEnd)]);
+        if (rule) continue;
         const cells = row.cells.map((cell,i) => {
           // CJK fallback glyphs take 1em rather than the grid's two cells.
           // Leave room for whole English words near a wrap boundary.
@@ -381,17 +395,13 @@ local function style(groups, whole)
 end
 
 -- Reuse the runtime queries for delimiter pairs, escapes, nesting and links.
-local function syntax(ctx, language, marks, table_rows)
+local function syntax(ctx, language, marks)
   local query = vim.treesitter.query.get(language, "highlights")
   Context.get(ctx.buf).view:query(ctx.root, query, function(id, node, data)
     local name = query.captures[id]
     local r, a, s, b = node:range()
     local opts = { end_row = s, end_col = b }
     if language == "markdown_inline" and data.conceal then
-      -- Monaco wraps the source before it draws decorations. Concealing a
-      -- destination can leave entirely blank wrapped rows in the editor.
-      -- Keep Markdown links as text; the label and URL retain their styles.
-      if name == "markup.link" and not table_rows[r] then return end
       opts.conceal = data.conceal
     elseif name:match("^markup%.heading") or name == "markup.quote"
       or (language == "markdown_inline" and name:match("^markup%.")) then
@@ -617,10 +627,8 @@ local function parse(ctx)
   -- Measure complete tables, including hidden inline link targets outside
   -- the prefetch margin. Only draw rows in the requested viewport.
   view.tables = pipe_tables.collect(ctx, first, last)
-  local table_rows = {}
   local top, finish = first, last
   for _, block in ipairs(view.tables) do
-    for _, row in ipairs(block.rows) do table_rows[row.row] = true end
     top = math.min(top, block.rows[1].row)
     finish = math.max(finish, block.rows[#block.rows].row)
   end
@@ -629,7 +637,7 @@ local function parse(ctx)
   local marks = {}
   local function collect(c, language)
     vim.list_extend(marks, require("render-markdown.handler." .. language).parse(c))
-    syntax(c, language, marks, table_rows)
+    syntax(c, language, marks)
   end
   local inline = parser:children().markdown_inline
   if inline then

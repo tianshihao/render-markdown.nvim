@@ -180,7 +180,8 @@ const table = {
 };
 const tabular = { ...payload, groups:[], labels:[], first:0, last:7,
   tableColors:{head:"#afc6ff",row:"#aaaaaa",text:"#ffffff"}, tables:[table] };
-const grids = ed => [...ed.applied.keys()].filter(t => t.border?.includes("linear-gradient"));
+const grids = ed => [...ed.applied.keys()].filter(t => t.textDecoration?.includes("linear-gradient"));
+const edged = ed => grids(ed).filter(t => /border-(top|bottom):1px solid/.test(t.textDecoration));
 const items = ed => [...ed.applied.values()].flat();
 const cells = ed => items(ed).filter(v => v.renderOptions?.before);
 Object.assign(config, {wordWrap:"bounded", wordWrapColumn:80, letterSpacing:0});
@@ -189,10 +190,19 @@ for (const ed of [first,second]) {
   const rails = grids(ed);
   assert.equal(rails.length, 3);
   for (const type of rails) {
-    assert.ok(type.isWholeLine && type.border.includes("100cqw - 2ch, 80ch"));
-    assert.equal(type.border.match(/2px 100% no-repeat/g).length, 4);
+    assert.ok(!type.isWholeLine && type.textDecoration.includes("80ch"));
+    assert.ok(type.textDecoration.includes("container-type:size"));
+    assert.ok(type.textDecoration.includes("bottom:anchor("));
+    assert.equal(type.textDecoration.match(/2px 100% no-repeat/g).length, 4);
   }
-  assert.equal(rails.filter(t => t.border.includes("100% 1px no-repeat")).length, 1);
+  assert.equal(rails.filter(t => t.textDecoration.includes("100% 1px no-repeat")).length, 1);
+  assert.equal(edged(ed).length, 2);
+  const top = edged(ed).find(t => t.textDecoration.includes("border-top"));
+  const bottom = edged(ed).find(t => t.textDecoration.includes("border-bottom"));
+  assert.equal(ed.applied.get(top)[0].start.line, 0);
+  assert.equal(ed.applied.get(bottom)[0].start.line, 2);
+  assert.ok(edged(ed).every(t => t.textDecoration.includes("pointer-events:none")));
+
   const anchors = [...ed.applied.keys()].filter(t => t.border?.includes("anchor-name:"));
   assert.equal(anchors.length, 6);
   assert.equal(ed.applied.get(anchors[5])[0].end.character, text.length);
@@ -206,11 +216,15 @@ for (const ed of [first,second]) {
     assert.ok(before[i+3].textDecoration.includes("100cqh"));
   }
 }
+assert.ok(grids(first).every(t => t.textDecoration.includes("min(14cqw, 128px)")));
+config["minimap.enabled"] = false;
+change({affectsConfiguration: key => key === "editor.minimap"});
+assert.ok(grids(first).every(t => !t.textDecoration.includes("14cqw")));
 const original = grids(first);
 config.wordWrapColumn = 48;
 change({affectsConfiguration: key => key === "editor.wordWrapColumn"});
 assert.ok(original.every(t => t.disposed));
-for (const ed of [first,second]) assert.ok(grids(ed).every(t => !t.disposed && t.border.includes("48ch")));
+for (const ed of [first,second]) assert.ok(grids(ed).every(t => !t.disposed && t.textDecoration.includes("48ch")));
 decorate(vscode, {...tabular, editing:2});
 for (const ed of [first,second]) {
   assert.equal(cells(ed).length, 3);

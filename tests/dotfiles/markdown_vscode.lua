@@ -196,9 +196,9 @@ local function check()
   assert(rails[6][5] == 0 and rails[7][4] == 7 and rails[7][5] == 0, "Source indent or unrelated number changed")
   assert(rails[9][5] == 3 and rails[12][5] == 0 and not rails[15], "Outline leaked beyond its quote item")
   assert(not hidden(3, 2) and not hidden(7, 5), "Quoted source list marker was hidden")
-  for index = 0, #fixture[1] - 1 do
-    assert(not hidden(0, index), "Link conceal can hide entire visual rows")
-  end
+  assert(not hidden(0, 8), "Link label should remain visible")
+  local dest = assert(fixture[1]:find("https://", 1, true))
+  assert(hidden(0, dest - 1) and hidden(0, #fixture[1] - 2), "Raw link destination leaked")
   for _, item in ipairs(payload.inserts) do assert(item[1] ~= 0, "Link icon changes inline metrics") end
 
   -- vscode-neovim scrolls its nowrap window even when VS Code wraps the text.
