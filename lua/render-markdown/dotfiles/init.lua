@@ -2,14 +2,13 @@ local M = {}
 local theme = require("render-markdown.dotfiles.theme")
 
 local function highlights(p)
-  local link = vim.g.vscode and theme.vscode_link_colors(p) or p.link
-  local url = vim.g.vscode and link or p.url
+  local link, address = theme.link_colors(p)
   local groups = {
     ["@markup.strong.markdown_inline"] = { fg = p.strong, bold = true },
     ["@markup.italic.markdown_inline"] = { fg = p.italic, italic = true },
     ["@markup.strikethrough.markdown_inline"] = { strikethrough = true },
     ["@markup.raw.markdown_inline"] = { fg = p.raw },
-    ["@markup.link.url.markdown_inline"] = { fg = url, underline = true },
+    ["@markup.link.url.markdown_inline"] = { fg = link, underline = true },
     ["@markup.link.label.markdown_inline"] = { fg = link, underline = true },
     ["@markup.quote.markdown"] = { fg = p.quote, italic = true },
     ["@markup.heading.markdown"] = { fg = p.heading, bold = true },
@@ -21,6 +20,10 @@ local function highlights(p)
     RenderMarkdownCodeFallback = { fg = p.fallback },
     RenderMarkdownInlineHighlight = { fg = p.mark, bg = p.mark_bg, bold = true },
     RenderMarkdownLink = { fg = link },
+    RenderMarkdownLinkTitle = { fg = address },
+    RenderMarkdownLinkFocused = { fg = link, sp = link, underdotted = true },
+    RenderMarkdownLinkAddress = { fg = address },
+    RenderMarkdownLinkAddressFocused = { fg = address, sp = link, underdotted = true },
     RenderMarkdownQuote = { fg = p.quote },
     RenderMarkdownQuoteBg = { bg = theme.quote_background(p) },
     -- Fill the cell behind the marker to avoid font-dependent gaps in GUIs.
@@ -70,6 +73,8 @@ function M.setup()
   local group = vim.api.nvim_create_augroup("MarkdownStyles", { clear = true })
   theme.setup(group, highlights)
   if not vim.g.vscode then
+    vim.g.dotfiles_native_markdown_links = true
+    require("render-markdown.dotfiles.native_links").setup(group)
     literal_markdown_fences()
     vim.api.nvim_create_autocmd("FileType", {
       group = group, pattern = "telekasten",
@@ -88,6 +93,7 @@ end
 local quote_prefix = [[^\s*\%(\%([-+*]\|\d\+[.)]\)\s\+\|>\s*\)*>\s*\|]]
 
 local function native_quotes(opts)
+  opts.change_events = { "BufWinEnter" }
   opts.quote = { repeat_linebreak = true, highlight = "RenderMarkdownQuoteBar" }
   opts.win_options.breakindent = { default = vim.wo.breakindent, rendered = true }
   opts.win_options.breakindentopt = { default = vim.wo.breakindentopt, rendered = "list:-1,min:1" }
@@ -97,12 +103,14 @@ local function native_quotes(opts)
       if not vim.startswith(bo.formatlistpat, quote_prefix) then
         bo.formatlistpat = quote_prefix .. bo.formatlistpat
       end
+      require("render-markdown.dotfiles.native_links").focus(ev.win, ev.buf)
     end,
     clear = function(ev)
       local bo = vim.bo[ev.buf]
       if vim.startswith(bo.formatlistpat, quote_prefix) then
         bo.formatlistpat = bo.formatlistpat:sub(#quote_prefix + 1)
       end
+      require("render-markdown.dotfiles.native_links").clear(ev.win)
     end,
   }
 end

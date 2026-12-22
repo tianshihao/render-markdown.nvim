@@ -41,7 +41,7 @@ end
 
 -- A dedicated pair separates links from the headings, quote and code
 -- palettes. Keep dark and light workbench contrast appropriate.
-function M.vscode_link_colors(p)
+function M.link_colors(p)
   if luminance(p.bg) > 0.4 then return 0xa33c32, 0x885a55 end
   return 0xf5b0a6, 0xbd8e89
 end

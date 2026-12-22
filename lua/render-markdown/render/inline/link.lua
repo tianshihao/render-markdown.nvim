@@ -45,18 +45,29 @@ function Render:setup()
         self.context.config:set_link_text(destination, icon)
         autolink = true
     end
+    -- The dotfiles theme reserves the arrow for a standalone link list
+    -- item. Ordinary text links are already recognizable by their title.
+    if vim.g.dotfiles_native_markdown_links and self.node.type ~= 'image' then
+        icon = { '', 'RenderMarkdownLink' }
+    end
     self.data = { icon = icon, title = title, autolink = autolink }
     return true
 end
 
 ---@protected
 function Render:run()
-    self.marks:start(self.config, 'link', self.node, {
-        priority = 9000,
-        hl_mode = 'combine',
-        virt_text = { self.data.icon },
-        virt_text_pos = 'inline',
-    })
+    if vim.g.dotfiles_native_markdown_links and self.node.type == 'inline_link' then
+        require('render-markdown.dotfiles.native_links').destination(self.context, self.marks, self.config,
+            self.node, self.node:child('link_destination'))
+    end
+    if self.data.icon[1] ~= '' then
+        self.marks:start(self.config, 'link', self.node, {
+            priority = 9000,
+            hl_mode = 'combine',
+            virt_text = { self.data.icon },
+            virt_text_pos = 'inline',
+        })
+    end
     self.marks:over(self.config, 'link', self.data.title, {
         priority = 1000,
         hl_group = self.config.highlight_title,

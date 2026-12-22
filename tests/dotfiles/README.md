@@ -36,7 +36,7 @@ links and list links hang their continuation rows under the body. Inline
 prose and quote indentation stay intact. Entering insert mode reveals the
 source. VS Code still allocates wraps from the original document; this
 style follows the existing rows instead of forcing another line or
-changing the source. Reference links remain compact.
+changing the source. Reference links remain compact. The native Neovim UIs use the same coral colors, right-arrow marker and dotted focus, with native conceal for compact destinations. A source link that takes multiple visual rows exposes its muted destination instead of leaving empty wrap rows. Run the dedicated native grid regression with `nvim --headless -n -i NONE -c "luafile tests/dotfiles/markdown_native_links.lua"`nusing the active dotfiles configuration.
 The source text, fenced examples and unquoted paragraphs must stay intact.
 
 For VS Code tables, run `nvim --headless -u NONE -i NONE -n -l tests/dotfiles/markdown_tables.lua`

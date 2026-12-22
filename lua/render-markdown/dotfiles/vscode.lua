@@ -734,7 +734,7 @@ local function parse(ctx)
   local last = math.min(bottom, rows[2] + prefetch_rows)
   local view = { buf = buf, first = first, last = last, groups = {}, hidden = {}, inserts = {}, labels = {}, links = {} }
   view.palette = theme.id
-  local link, address = theme.vscode_link_colors(theme.current)
+  local link, address = theme.link_colors(theme.current)
   view.linkColor, view.linkAddressColor = color(link), color(address)
   if not theme.is_night then
     view.base = { color = color(theme.current.fg), backgroundColor = color(theme.current.bg) }

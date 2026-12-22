@@ -47,6 +47,12 @@ function Render:setup()
         left_pad = Render.get_integer(self.config.left_pad, ctx),
         right_pad = Render.get_integer(self.config.right_pad, ctx),
     }
+    if vim.g.dotfiles_native_markdown_links and not ordered
+        and require('render-markdown.dotfiles.native_links').is_link_item(self.context.buf, self.node:scope())
+    then
+        self.data.icon = vim.fn.nr2char(0x2192)
+        self.data.highlight = 'RenderMarkdownLink'
+    end
     return true
 end
 
