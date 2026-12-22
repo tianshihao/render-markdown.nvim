@@ -20,7 +20,15 @@ rules are full-height overlays. The existing marker width anchors the
 first row and the other visual rows use a hanging indent. Enter insert
 mode to expose the original markers. In native clients, repeated markers
 use the space reserved by `breakindent` on lines with an explicit prefix.
-The source text, fenced examples and unquoted paragraphs must stay intact.
+In VS Code, the quote chrome is a continuous rail and a subtle background;
+the quoted content keeps its own list hierarchy, emphasis, links and code.
+Wrapped list rows align to their item text. A dotted outline number such as
+`1.1` is indented only under a matching ordered parent in the same quote.
+This is a visual convention, not rewritten Markdown.
+Prose link destinations remain visible and wrap as text in VS Code: hiding
+them cannot reclaim the visual rows Monaco already allocated. Table cell
+labels keep their separate compact rendering. The source text, fenced
+examples and unquoted paragraphs must stay intact.
 
 For VS Code tables, run `nvim --headless -u NONE -i NONE -n -l tests/dotfiles/markdown_tables.lua`
 from the fork root. In a Markdown file, try a standalone table with three

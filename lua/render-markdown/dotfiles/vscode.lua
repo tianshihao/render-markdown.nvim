@@ -247,15 +247,18 @@ local decorate = [[
         const band = style.isWholeLine ? { ...style, border: "none; " + limit } : style;
         apply(band, ranges.map(([r,a,s,b]) => new Range(r,a,s,b)));
       }
-      const prefixes = [];
+      const prefixes = new Map();
       const spacing = vscode.workspace.getConfiguration("editor", editor.document).get("letterSpacing", 0);
       const offset = n => spacing ? "calc(" + n + "ch + " + (n * spacing) + "px)" : n + "ch";
       if (tables.length) drawTables(editor, edge, offset, apply);
-      for (const [r, rails, explicit, indent] of args.quotes ?? []) {
+      for (const [r, rails, explicit, indent, extra = 0] of args.quotes ?? []) {
         if (r === editing || r >= editor.document.lineCount) continue;
         const line = editor.document.lineAt(r);
         const stripes = rails.map(([col, x, color]) => {
-          if (explicit) prefixes.push(new Range(r, col, r, col + 1));
+          if (explicit) {
+            if (!prefixes.has(extra)) prefixes.set(extra, []);
+            prefixes.get(extra).push(new Range(r, col, r, col + 1));
+          }
           return "linear-gradient(" + color + "," + color + ") " + offset(x) + " 0 / 0.55ch 100% no-repeat";
         });
         const range = [new Range(r,0,r,line.text.length)];
@@ -275,8 +278,11 @@ local decorate = [[
           " padding-inline-start:var(--dotfiles-quote-indent," + offset(indent) + "); }"},
           range);
       }
-      apply({opacity:"0", textDecoration: "; .view-line:has(:is(&)) { --dotfiles-quote-indent:0px; }"},
-            prefixes);
+      for (const [extra, ranges] of prefixes) {
+        const firstIndent = extra ? offset(extra) : "0px";
+        apply({opacity:"0", textDecoration: "; .view-line:has(:is(&)) { --dotfiles-quote-indent:" +
+          firstIndent + "; }"}, ranges);
+      }
       // Monaco exposes source positions, not the width of a pane or its
       // soft-wrapped rows. Measure the pane in CSS. The EOL decoration lives
       // only on the last visual row and takes no space in the wrap calculation.
@@ -375,13 +381,17 @@ local function style(groups, whole)
 end
 
 -- Reuse the runtime queries for delimiter pairs, escapes, nesting and links.
-local function syntax(ctx, language, marks)
+local function syntax(ctx, language, marks, table_rows)
   local query = vim.treesitter.query.get(language, "highlights")
   Context.get(ctx.buf).view:query(ctx.root, query, function(id, node, data)
     local name = query.captures[id]
     local r, a, s, b = node:range()
     local opts = { end_row = s, end_col = b }
     if language == "markdown_inline" and data.conceal then
+      -- Monaco wraps the source before it draws decorations. Concealing a
+      -- destination can leave entirely blank wrapped rows in the editor.
+      -- Keep Markdown links as text; the label and URL retain their styles.
+      if name == "markup.link" and not table_rows[r] then return end
       opts.conceal = data.conceal
     elseif name:match("^markup%.heading") or name == "markup.quote"
       or (language == "markdown_inline" and name:match("^markup%.")) then
@@ -393,7 +403,15 @@ local function syntax(ctx, language, marks)
   end)
 end
 
-local function project(view, marks)
+local quote_layout = vim.treesitter.query.parse("markdown", [[
+  (inline) @text
+  (list_item [
+    (list_marker_plus) (list_marker_minus) (list_marker_star)
+    (list_marker_dot) (list_marker_parenthesis)
+  ] @marker)
+]])
+
+local function project(view, marks, layout)
   local buf, lines = view.buf, {}
   local function line(row)
     if not lines[row] then lines[row] = api.nvim_buf_get_lines(buf, row, row + 1, false)[1] or "" end
@@ -406,7 +424,14 @@ local function project(view, marks)
   local function highlight(name, r, a, s, b, whole)
     if not groups[name] then
       groups[name] = { style = style(name, whole), ranges = {} }
-      if name == "RenderMarkdownDash" then
+      if name == "RenderMarkdownBullet" then
+        local accent = groups[name].style.color
+        if accent then
+          -- Win over the quote's default foreground regardless of which
+          -- decoration type the extension host allocated first.
+          groups[name].style.textDecoration = "; && { color:" .. accent .. " !important; }"
+        end
+      elseif name == "RenderMarkdownDash" then
         groups[name].style = { isWholeLine = true, borderColor = groups[name].style.color,
           borderStyle = "solid", borderWidth = "0 0 1px 0" }
       end
@@ -431,7 +456,7 @@ local function project(view, marks)
 
   -- The Setext marker line is concealed by Neovim. Do not draw a second
   -- band and rule on its otherwise empty source line in VS Code.
-  local concealed_lines, shaded, quotes, indents = {}, {}, {}, {}
+  local concealed_lines, shaded, quotes, indents, quote_body = {}, {}, {}, {}, {}
   for _, mark in ipairs(marks) do
     if mark.opts.conceal_lines then concealed_lines[mark.start_row] = true end
     if mark.opts.hl_eol then shaded[mark.start_row] = true end
@@ -470,13 +495,21 @@ local function project(view, marks)
           table.insert(view.labels, { r, label })
         end
         text = ""
+      elseif kind == "bullet" and layout.markers[r] then
+        -- Keep the authored list marker. An injected replacement can share
+        -- the invisible span of the concealed source marker in Monaco.
+        text, hide = "", nil
+      elseif kind == "link" then
+        -- Do not inject a platform-dependent icon into the wrapped source.
+        text, hide = "", nil
       elseif kind == "quote" then
         local rails = quotes[r] or {}
         quotes[r] = rails
         local source = line(r)
         local x = vim.fn.strdisplaywidth(source:sub(1, a))
         local body = source:match("^[ \t]*()", a + 2)
-        indents[r] = math.max(indents[r] or 0, vim.fn.strdisplaywidth(source:sub(1, body - 1)))
+        quote_body[r] = math.max(quote_body[r] or 1, body)
+        indents[r] = vim.fn.strdisplaywidth(source:sub(1, quote_body[r] - 1))
         rails[#rails + 1] = { col(r, a), x, style(hl).color or color(theme.current.quote) }
         text, hide = "", nil
       elseif kind == "code_language" or kind == "code_border" then
@@ -511,11 +544,11 @@ local function project(view, marks)
   -- Lazy continuation lines have no '>' of their own. Inherit the previous
   -- row's rails without hiding any source characters on the continuation.
   view.quotes = {}
-  local previous, indent
+  local previous, indent, ordered, scope
   for row = view.first, view.last do
     local rails = quotes[row]
     if not rails then
-      previous, indent = nil, nil
+      previous, indent, ordered, scope = nil, nil, nil, nil
     elseif not concealed_lines[row] then
       local explicit = #rails > 0
       if explicit then
@@ -526,7 +559,42 @@ local function project(view, marks)
         indent = indent or 2
       end
       previous = rails
-      table.insert(view.quotes, { row, rails, explicit, indent })
+      local source, extra, wrap_indent = line(row), 0, indent
+      -- Match an outline label only below its numbered parent and at the
+      -- same source indent and quote depth. It remains plain Markdown text.
+      local columns = {}
+      for _, rail in ipairs(rails) do columns[#columns + 1] = rail[2] end
+      local key = table.concat(columns, ":")
+      if key ~= scope then ordered, scope = {}, key end
+      local marker, body = layout.markers[row], quote_body[row]
+      if marker then
+        local a, b = marker[1], marker[2]
+        local pos = vim.fn.strdisplaywidth(source:sub(1, a))
+        local token = source:sub(a + 1, b)
+        local number = token:match("^(%d+)[.)][ \t]+$")
+        wrap_indent = vim.fn.strdisplaywidth(source:sub(1, b))
+        local stop = a + #(token:gsub("[ \t]+$", ""))
+        highlight("RenderMarkdownBullet", row, a, row, stop, false)
+        for level in pairs(ordered) do
+          if level >= pos then ordered[level] = nil end
+        end
+        if number then ordered[pos] = { number, math.max(wrap_indent - pos, 2) } end
+      elseif body and layout.text[row] then
+        local label, first, stop = source:sub(body):match("^((%d+)%.[%d.]+)[ \t]+()")
+        local parent = ordered[indent]
+        if label and parent and first == parent[1] then
+          local path = label:gsub("%.$", "")
+          if not path:find("..", 1, true) and path:match("%.%d+$") then
+            local _, levels = path:gsub("%.", "")
+            extra = levels * parent[2]
+            wrap_indent = vim.fn.strdisplaywidth(source:sub(1, body + stop - 2)) + extra
+            highlight("RenderMarkdownBullet", row, body - 1, row, body + #label - 1, false)
+          end
+        end
+      elseif body then
+        ordered = {}
+      end
+      table.insert(view.quotes, { row, rails, explicit, wrap_indent, extra })
     end
   end
 end
@@ -549,8 +617,10 @@ local function parse(ctx)
   -- Measure complete tables, including hidden inline link targets outside
   -- the prefetch margin. Only draw rows in the requested viewport.
   view.tables = pipe_tables.collect(ctx, first, last)
+  local table_rows = {}
   local top, finish = first, last
   for _, block in ipairs(view.tables) do
+    for _, row in ipairs(block.rows) do table_rows[row.row] = true end
     top = math.min(top, block.rows[1].row)
     finish = math.max(finish, block.rows[#block.rows].row)
   end
@@ -559,7 +629,7 @@ local function parse(ctx)
   local marks = {}
   local function collect(c, language)
     vim.list_extend(marks, require("render-markdown.handler." .. language).parse(c))
-    syntax(c, language, marks)
+    syntax(c, language, marks, table_rows)
   end
   local inline = parser:children().markdown_inline
   if inline then
@@ -570,9 +640,20 @@ local function parse(ctx)
     end
   end
   collect(ctx, "markdown")
+  local layout = { markers = {}, text = {} }
+  context.view:nodes(ctx.root, quote_layout, function(capture, node)
+    local r, a, s, b = node.start_row, node.start_col, node.end_row, node.end_col
+    if capture == "marker" and r == s then
+      if node:parent("block_quote") then layout.markers[r] = { a, b } end
+    elseif capture == "text" then
+      for row = math.max(r, first), math.min(last, b == 0 and s - 1 or s) do
+        layout.text[row] = true
+      end
+    end
+  end)
   vim.list_extend(marks, require("render-markdown.dotfiles.heading_details").parse(ctx))
   context.view.ranges = original
-  project(view, marks)
+  project(view, marks, layout)
   if #view.tables > 0 then
     view.tableColors = { head = color(theme.current.heading), row = color(theme.current.row), text = color(theme.current.fg) }
     pipe_tables.prepare(view)

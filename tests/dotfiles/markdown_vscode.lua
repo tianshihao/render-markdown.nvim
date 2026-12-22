@@ -165,6 +165,42 @@ local function check()
   end), "No complete table when scrolling")
   assert(payload.tables[1].rows[3].cells[2].text == "文档😀", "Offscreen URL changed column width")
 
+  local url = "https://example.org/" .. ("part/"):rep(30) .. "end"
+  local fixture = {
+    "Before [reference](" .. url .. ")",
+    "After",
+    "",
+    "> 1. Parent",
+    "> 1.1 Child",
+    "> 1.1.1 Grandchild",
+    "> 8.2 Unrelated number",
+    ">    - Actual nested Markdown list",
+    "> 2. Next parent",
+    "> 2.1 Child of the next parent",
+    ">",
+    "> ```text",
+    "> 2.1 Literal code",
+    "> ```",
+    "",
+    "2.1 Outside the quote",
+  }
+  api.nvim_buf_set_lines(buf, 0, -1, false, fixture)
+  local version = payload
+  require("render-markdown.dotfiles.vscode").scroll(buf, 0, #fixture - 1)
+  assert(vim.wait(1000, function() return payload ~= version and payload.quotes end))
+  rails = {}
+  for _, item in ipairs(payload.quotes) do rails[item[1]] = item end
+  assert(rails[3][4] == 5 and rails[3][5] == 0, "Parent list must hang at the body")
+  assert(rails[4][4] == 9 and rails[4][5] == 3, "Dotted outline child lost its indent")
+  assert(rails[5][4] == 14 and rails[5][5] == 6, "Outline grandchild lost its indent")
+  assert(rails[6][5] == 0 and rails[7][4] == 7 and rails[7][5] == 0, "Source indent or unrelated number changed")
+  assert(rails[9][5] == 3 and rails[12][5] == 0 and not rails[15], "Outline leaked beyond its quote item")
+  assert(not hidden(3, 2) and not hidden(7, 5), "Quoted source list marker was hidden")
+  for index = 0, #fixture[1] - 1 do
+    assert(not hidden(0, index), "Link conceal can hide entire visual rows")
+  end
+  for _, item in ipairs(payload.inserts) do assert(item[1] ~= 0, "Link icon changes inline metrics") end
+
   -- vscode-neovim scrolls its nowrap window even when VS Code wraps the text.
   vim.o.columns = 300
   local paragraph = ("正文"):rep(100) .. "尾"

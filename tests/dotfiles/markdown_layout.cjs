@@ -158,6 +158,12 @@ for (const [style, ranges] of first.applied) {
     assert.ok(ranges.every(r => r.start.line !== 5), "Quote decoration hides editable Markdown");
   }
 }
+decorate(vscode, { ...payload, quotes: [[3, [[0, 0, gold]], true, 9, 3]] });
+const visualPrefix = [...first.applied].find(([style]) => style.opacity === "0" &&
+  style.textDecoration?.includes("--dotfiles-quote-indent:calc(3ch + 4.5px)"));
+assert.equal(visualPrefix[1][0].start.character, 0, "The outline inset applies only to the opening row");
+assert.ok([...first.applied.keys()].some(style =>
+  style.textDecoration?.includes("var(--dotfiles-quote-indent,calc(9ch + 13.5px))")));
 decorate(vscode, payload);
 assert.ok(![...first.applied.keys()].some(t => t.textDecoration?.includes("::before")));
 console.log("PASS continuous quote rails, mouse passthrough, wrapped indentation and insert mode");
