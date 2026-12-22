@@ -140,6 +140,7 @@ function M.prepare(view)
     return false
   end, view.hidden)
   view.inserts = vim.tbl_filter(function(item) return not rows[item[1]] end, view.inserts)
+  if view.links then view.links = vim.tbl_filter(function(item) return not rows[item[1]] end, view.links) end
   for _, group in ipairs(view.groups) do
     group.ranges = vim.tbl_filter(function(range)
       local row = rows[range[1]]

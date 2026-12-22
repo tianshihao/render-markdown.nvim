@@ -149,7 +149,7 @@ local function check()
   assert(b[1].text == "A|B" and b[2].text == "文档😀" and b[3].text == "", vim.inspect(b))
   assert(b[2].width == vim.fn.strdisplaywidth("文档😀"))
   assert(hidden(5, 0), "Lost inline rendering outside the table")
-  for _, list in ipairs({ payload.hidden, payload.inserts }) do
+  for _, list in ipairs({ payload.hidden, payload.inserts, payload.links }) do
     for _, span in ipairs(list) do assert(span[1] > 3, "Duplicated cell decoration") end
   end
   assert(vim.deep_equal(source, api.nvim_buf_get_lines(buf, 0, -1, false)), "Table source changed")
@@ -200,6 +200,16 @@ local function check()
   local dest = assert(fixture[1]:find("https://", 1, true))
   assert(hidden(0, dest - 1) and hidden(0, #fixture[1] - 2), "Raw link destination leaked")
   for _, item in ipairs(payload.inserts) do assert(item[1] ~= 0, "Link icon changes inline metrics") end
+  assert(#payload.links == 1, vim.inspect(payload.links))
+  assert(vim.deep_equal(payload.links[1], { 0, dest - 1, #fixture[1] - 1, 7, #fixture[1], -1 }))
+  local address = "- [file](</tmp/" .. ("part/"):rep(20) .. "\u{4e2d}.docx>)"
+  api.nvim_buf_set_lines(buf, 0, -1, false, { address, "[short](x)", "next" })
+  require("render-markdown.dotfiles.vscode").scroll(buf, 0, 2)
+  assert(vim.wait(1000, function() return payload.links and #payload.links == 2 end))
+  local item = payload.links[1]
+  assert(item[1] == 0 and item[2] == 10 and item[4] == 2 and item[6] == 2, vim.inspect(item))
+  assert(vim.deep_equal(api.nvim_buf_get_lines(buf, 0, -1, false), { address, "[short](x)", "next" }))
+
 
   -- vscode-neovim scrolls its nowrap window even when VS Code wraps the text.
   vim.o.columns = 300

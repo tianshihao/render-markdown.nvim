@@ -25,11 +25,14 @@ the quoted content keeps its own list hierarchy, emphasis, links and code.
 Wrapped list rows align to their item text. A dotted outline number such as
 `1.1` is indented only under a matching ordered parent in the same quote.
 This is a visual convention, not rewritten Markdown.
-Rendered prose links show their underlined labels rather than their URL.
-Entering insert mode reveals source on the edited row. VS Code still
-allocates wraps from the source line; a long inline destination can leave
-empty visual rows even when concealed. Reference links keep a long URL out
-of the prose line without modifying the editor's layout or cursor mapping.
+A prose link rendered on one visual row shows only its underlined label.
+A link that actually wraps reveals the target in muted theme-colored text
+with a turn marker, no block background or vertical rail. Standalone
+links and list links hang their continuation rows under the body. Inline
+prose and quote indentation stay intact. Entering insert mode reveals the
+source. VS Code still allocates wraps from the original document; this
+style follows the existing rows instead of forcing another line or
+changing the source. Reference links remain compact.
 The source text, fenced examples and unquoted paragraphs must stay intact.
 
 For VS Code tables, run `nvim --headless -u NONE -i NONE -n -l tests/dotfiles/markdown_tables.lua`

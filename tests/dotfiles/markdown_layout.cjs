@@ -233,3 +233,19 @@ for (const ed of [first,second]) {
 decorate(vscode, payload);
 assert.ok(!grids(first).length && !grids(second).length);
 console.log("PASS wrapped table grids, shared columns, hover, resizing and insert mode");
+
+// The destination is dynamically concealed or revealed by actual visual rows.
+const linkPayload = {...payload, groups:[], labels:[], tables:[], links:[[3,2,12,0,13,2]], hidden:[[3,0,13]], linkAddressColor:"#7893a5"};
+decorate(vscode, linkPayload);
+for (const ed of [first,second]) {
+  const entries = [...ed.applied.entries()];
+  const ends = entries.find(([style]) => style.textDecoration?.includes(".lines-content:has(& ~ &)"));
+  assert.ok(ends && ends[1].length === 2);
+  assert.ok(entries.some(([style,ranges]) => style.opacity?.includes("--rm-link-wrap-0") && ranges.every(r=>r.start.character>=2 && r.end.character<=12)));
+  assert.ok(entries.some(([style]) => style.textDecoration?.includes("padding-inline-start") && style.textDecoration?.includes("--rm-link-target-0")));
+  const syntax = entries.filter(([style]) => style.opacity==="0" && style.letterSpacing).flatMap(([,ranges])=>ranges);
+  assert.ok(syntax.every(r=>r.end.character<=2 || r.start.character>=12));
+}
+decorate(vscode, {...linkPayload, editing:3});
+assert.ok([...first.applied.keys()].every(style=>!style.textDecoration?.includes("--rm-link-wrap-0")));
+console.log("PASS link endpoint detection, destination/markup separation, hanging inset and insert mode");

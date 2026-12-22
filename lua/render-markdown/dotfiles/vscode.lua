@@ -314,16 +314,75 @@ local decorate = [[
         apply({after: {fontStyle:"normal"}}, ends);
       }
       const cjk = /[\u3000-\u9fff\uac00-\ud7a3\uff01-\uff60]+/g;
+      // Use Monaco's actual visual rows to distinguish a compact link from a
+      // wrapping one. The two endpoint markers share one decoration class.
+      // A same-row sibling pair overrides the default expanded address.
+      const linkRanges = new Map();
+      for (const [i, [r,a,b,start,end,indent] ] of (args.links ?? []).entries()) {
+        if (r === editing || r >= editor.document.lineCount) continue;
+        const text = editor.document.lineAt(r).text;
+        if (!text || b <= a || end <= start + 2) continue;
+        const wide = "--rm-link-wrap-" + i, firstRow = "--rm-link-first-" + i;
+        const targetRow = "--rm-link-target-" + i;
+        const range = (x,y) => new Range(r,x,r,y);
+        apply({textDecoration:"; .lines-content:has(&) {" + wide + ":1;}" +
+          " .lines-content:has(& ~ &) {" + wide + ":0;}"},
+          [range(start,start+1),range(end-1,end)]);
+        apply({textDecoration:"; .view-line:has(&) {" + firstRow + ":1;}"},
+          [range(start,start+1)]);
+        const expanded = "var(" + wide + ",0)";
+        const ink = args.linkAddressColor ?? "#82a7be";
+        const fragments = [];
+        let pos = a;
+        for (const match of text.slice(a,b).matchAll(cjk)) {
+          if (pos < a+match.index) fragments.push([pos,a+match.index,"ch"]);
+          pos = a+match.index+match[0].length;
+          fragments.push([a+match.index,pos,"em"]);
+        }
+        if (pos < b) fragments.push([pos,b,"ch"]);
+        for (const [x,y,unit] of fragments) {
+          // Restore the actual destination glyphs only when the source wraps.
+          // The editor still owns wrapping, selection and mouse hit testing.
+          apply({opacity:expanded,letterSpacing:"calc((1 - " + expanded + ") * -1" + unit + ")",
+            textDecoration:"none; && {color:" + ink + " !important; text-decoration:none !important;}" +
+              " .lines-content:has(&) {" + wide + ":1;}",
+            fontStyle:"normal"},[range(x,y)]);
+        }
+        // Place the turn marker without injecting a character into the text.
+        // On standalone links only, hang the continuing rows under the body.
+        const firstEnd = a + (text.codePointAt(a)>65535 ? 2 : 1);
+        apply({textDecoration:'; & {position:relative; padding-inline-start:calc(2ch * ' + expanded + ');} &::before {content:"\u21b3";' +
+          " position:absolute; left:0.35ch; color:" + ink + "; opacity:" + expanded +
+          "; pointer-events:none; text-decoration:none;}" +
+          " .view-line:has(&) {" + targetRow + ":1;}"}, [range(a,firstEnd)]);
+        if (indent >= 0) {
+          apply({textDecoration:"; .view-line:has(&) > span {padding-inline-start:calc(" +
+            expanded + " * (1 - var(" + firstRow + ",0)) * (" + offset(indent+2) +
+            " - 2ch * var(" + targetRow + ",0)));}"},
+            [range(a,b)]);
+        }
+        if (!linkRanges.has(r)) linkRanges.set(r,[]);
+        linkRanges.get(r).push([a,b]);
+      }
       const narrow = [], full = [];
       for (const [r,a,b] of hidden) {
         if (r === editing || r >= editor.document.lineCount) continue;
-        let start = a;
-        for (const m of editor.document.lineAt(r).text.slice(a,b).matchAll(cjk)) {
-          if (start < a+m.index) narrow.push(new Range(r,start,r,a+m.index));
-          start = a+m.index+m[0].length;
-          full.push(new Range(r,a+m.index,r,start));
+        // The address decorations handle their own conceal, but the syntax
+        // delimiters (including angle brackets) remain concealed independently.
+        let parts = [ [a,b] ];
+        for (const [x,y] of linkRanges.get(r) ?? []) {
+          parts = parts.flatMap(([c,d]) => x >= d || y <= c ? [ [c,d] ] :
+            [ [c,Math.max(c,x)],[Math.min(d,y),d] ].filter(([u,v]) => u < v));
         }
-        if (start < b) narrow.push(new Range(r,start,r,b));
+        for (const [c,d] of parts) {
+          let start = c;
+          for (const m of editor.document.lineAt(r).text.slice(c,d).matchAll(cjk)) {
+            if (start < c+m.index) narrow.push(new Range(r,start,r,c+m.index));
+            start = c+m.index+m[0].length;
+            full.push(new Range(r,c+m.index,r,start));
+          }
+          if (start < d) narrow.push(new Range(r,start,r,d));
+        }
       }
       apply({opacity:"0",letterSpacing:"-1ch",textDecoration:"none"}, narrow);
       apply({opacity:"0",letterSpacing:"-1em",textDecoration:"none"}, full);
@@ -409,7 +468,13 @@ local function syntax(ctx, language, marks)
     else
       return
     end
-    table.insert(marks, { start_row = r, start_col = a, opts = opts })
+    local mark = { start_row = r, start_col = a, opts = opts }
+    local parent = node:parent()
+    if data.conceal and node:type() == "link_destination" and parent and parent:type() == "inline_link" then
+      local pr, pa, ps, pb = parent:range()
+      if pr == ps and r == s then mark.link = { pa, pb } end
+    end
+    table.insert(marks, mark)
   end)
 end
 
@@ -547,6 +612,19 @@ local function project(view, marks, layout)
       if text ~= "" then insert(r, a, text, hl) end
     end
     if hide and b and s == r and b > a then
+      if mark.link then
+        local start, finish = unpack(mark.link)
+        local source = line(r)
+        local x, y = a, b
+        if source:sub(a + 1, a + 1) == "<" and source:sub(b, b) == ">" then x, y = a + 1, b - 1 end
+        if y > x then
+          local prefix = source:sub(1, start)
+          local standalone = source:sub(finish + 1):match("^%s*$")
+            and (prefix:match("^%s*$") or prefix:match("^%s*[-+*]%s+$") or prefix:match("^%s*%d+[.)]%s+$"))
+          local indent = standalone and vim.fn.strdisplaywidth(prefix) or -1
+          table.insert(view.links, { r, col(r, x), col(r, y), col(r, start), col(r, finish), indent })
+        end
+      end
       table.insert(view.hidden, { r, col(r, a), col(r, b) })
       if hide ~= "" then insert(r, a, hide) end
     end
@@ -618,8 +696,9 @@ local function parse(ctx)
   local prefetch_rows = 80
   local first = math.max(0, math.min(rows[1], bottom) - prefetch_rows)
   local last = math.min(bottom, rows[2] + prefetch_rows)
-  local view = { buf = buf, first = first, last = last, groups = {}, hidden = {}, inserts = {}, labels = {} }
+  local view = { buf = buf, first = first, last = last, groups = {}, hidden = {}, inserts = {}, labels = {}, links = {} }
   view.palette = theme.id
+  view.linkAddressColor = color(theme.current.row)
   if not theme.is_night then
     view.base = { color = color(theme.current.fg), backgroundColor = color(theme.current.bg) }
   end
