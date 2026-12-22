@@ -25,7 +25,11 @@ the quoted content keeps its own list hierarchy, emphasis, links and code.
 Wrapped list rows align to their item text. A dotted outline number such as
 `1.1` is indented only under a matching ordered parent in the same quote.
 This is a visual convention, not rewritten Markdown.
-A prose link rendered on one visual row shows only its underlined label.
+A prose link rendered on one visual row shows only its warm-coral underlined label.
+A link-only unordered list item uses a right arrow; ordinary list items
+keep their bullet.
+Focused link addresses use dotted underlining instead of the native bracket
+rectangles. Source brackets in Insert mode and outside links remain native.
 A link that actually wraps reveals the target in muted theme-colored text
 with a turn marker, no block background or vertical rail. Standalone
 links and list links hang their continuation rows under the body. Inline

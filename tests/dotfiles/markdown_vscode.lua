@@ -211,6 +211,22 @@ local function check()
   assert(vim.deep_equal(api.nvim_buf_get_lines(buf, 0, -1, false), { address, "[short](x)", "next" }))
 
 
+  local icons = { "- [short](x)", "- Ordinary item", "- Before [inline](x) after" }
+  api.nvim_buf_set_lines(buf, 0, -1, false, icons)
+  local previous = payload
+  require("render-markdown.dotfiles.vscode").scroll(buf, 0, 2)
+  assert(vim.wait(1000, function() return payload ~= previous and payload.links and #payload.links == 2 end))
+  local markers = {}
+  for _, item in ipairs(payload.inserts) do
+    if item[2] == 0 then markers[item[1]] = item[3] end
+  end
+  assert(markers[0] and markers[0].contentText == vim.fn.nr2char(0x2192))
+  assert(markers[0].color == "#f5b0a6" and hidden(0, 0))
+  assert(markers[1] and markers[2] and markers[1].contentText == markers[2].contentText)
+  assert(markers[1].contentText ~= markers[0].contentText, "Ordinary list icons changed")
+  assert(payload.linkColor == "#f5b0a6" and payload.linkAddressColor == "#bd8e89")
+  assert(vim.deep_equal(icons, api.nvim_buf_get_lines(buf, 0, -1, false)))
+
   -- vscode-neovim scrolls its nowrap window even when VS Code wraps the text.
   vim.o.columns = 300
   local paragraph = ("正文"):rep(100) .. "尾"

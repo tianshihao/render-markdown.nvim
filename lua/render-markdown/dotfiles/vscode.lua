@@ -43,6 +43,12 @@ local decorate = [[
       }
     });
   }
+  if (!state.selectionListener && window.onDidChangeTextEditorSelection) {
+    state.selectionListener = window.onDidChangeTextEditorSelection(({textEditor}) => {
+      const view = state.views.get(textEditor);
+      if (view && view.focusIndex?.() !== view.focused) view.draw?.(textEditor);
+    });
+  }
   if (!state.splitListener) {
     // VS Code can scroll away from the Neovim cursor without moving it.
     state.sync = (ed, ranges) => {
@@ -225,8 +231,15 @@ local decorate = [[
       }
     }
   }
+  function focusedLink(editor) {
+    const pos = editor.selection?.active;
+    if (!pos || editor.selections?.length > 1 || pos.line === editing) return -1;
+    return (args.links ?? []).findIndex(([r,a,b,start,end]) =>
+      pos.line === r && pos.character >= start && pos.character < end);
+  }
   function draw(editor) {
     const old = views.get(editor);
+    const focused = focusedLink(editor);
     const used = new Set();
     const pending = new Map();
     const sent = new Map();
@@ -323,15 +336,18 @@ local decorate = [[
         const text = editor.document.lineAt(r).text;
         if (!text || b <= a || end <= start + 2) continue;
         const wide = "--rm-link-wrap-" + i, firstRow = "--rm-link-first-" + i;
-        const targetRow = "--rm-link-target-" + i;
+        const targetRow = "--rm-link-target-" + i, focusStyle = "--rm-link-focus-" + i;
         const range = (x,y) => new Range(r,x,r,y);
         apply({textDecoration:"; .lines-content:has(&) {" + wide + ":1;}" +
-          " .lines-content:has(& ~ &) {" + wide + ":0;}"},
+          " .lines-content:has(& ~ &) {" + wide + ":0;" + focusStyle + ":dotted;}"},
           [range(start,start+1),range(end-1,end)]);
         apply({textDecoration:"; .view-line:has(&) {" + firstRow + ":1;}"},
           [range(start,start+1)]);
         const expanded = "var(" + wide + ",0)";
-        const ink = args.linkAddressColor ?? "#82a7be";
+        const ink = args.linkAddressColor ?? "#bd8e89";
+        const active = i === focused;
+        const accent = args.linkColor ?? "#f5b0a6";
+        const underline = active ? "text-decoration:underline dotted " + accent + " !important; text-underline-offset:3px;" : "text-decoration:none !important;";
         const fragments = [];
         let pos = a;
         for (const match of text.slice(a,b).matchAll(cjk)) {
@@ -344,9 +360,17 @@ local decorate = [[
           // Restore the actual destination glyphs only when the source wraps.
           // The editor still owns wrapping, selection and mouse hit testing.
           apply({opacity:expanded,letterSpacing:"calc((1 - " + expanded + ") * -1" + unit + ")",
-            textDecoration:"none; && {color:" + ink + " !important; text-decoration:none !important;}" +
+            textDecoration:"none; && {color:" + ink + " !important; " + underline + "}" +
               " .lines-content:has(&) {" + wide + ":1;}",
             fontStyle:"normal"},[range(x,y)]);
+        }
+        if (active) {
+          // Monaco draws bracket-match rectangles at the concealed delimiters,
+          // leaving a vertical sliver at each endpoint. Scope their removal
+          // to the editor with a focused rendered link, not normal source/code.
+          apply({textDecoration:"; && {text-decoration-style:var(" + focusStyle + ",solid) !important;}" +
+            " .monaco-editor:has(&) .view-overlays .bracket-match {border:0!important;background:transparent!important;}"},
+            [range(start,a)]);
         }
         // Place the turn marker without injecting a character into the text.
         // On standalone links only, hang the continuing rows under the body.
@@ -390,7 +414,7 @@ local decorate = [[
         range: new Range(r,c,r,c), renderOptions: { before }
       })));
       const layout = () => draw(editor);
-      views.set(editor, {buf,first,last,used,sent,layout,draw});
+      views.set(editor, {buf,first,last,used,sent,layout,draw,focused,focusIndex:()=>focusedLink(editor)});
       for (const [type, ranges] of pending) {
         const signature = JSON.stringify(ranges);
         sent.set(type, {signature,ranges});
@@ -532,7 +556,15 @@ local function project(view, marks, layout)
   -- The Setext marker line is concealed by Neovim. Do not draw a second
   -- band and rule on its otherwise empty source line in VS Code.
   local concealed_lines, shaded, quotes, indents, quote_body = {}, {}, {}, {}, {}
+  local link_bullets = {}
   for _, mark in ipairs(marks) do
+    if mark.link then
+      local row, source = mark.start_row, line(mark.start_row)
+      local start, finish = unpack(mark.link)
+      if source:sub(1,start):match("^%s*[-+*]%s+$") and source:sub(finish+1):match("^%s*$") then
+        link_bullets[row] = true
+      end
+    end
     if mark.opts.conceal_lines then concealed_lines[mark.start_row] = true end
     if mark.opts.hl_eol then shaded[mark.start_row] = true end
   end
@@ -570,6 +602,10 @@ local function project(view, marks, layout)
           table.insert(view.labels, { r, label })
         end
         text = ""
+      elseif kind == "bullet" and link_bullets[r] then
+        -- The source remains an unordered item, but its only content is a
+        -- link. Replace the normal bullet with the chosen distinct symbol.
+        text, hl, hide, b = vim.fn.nr2char(0x2192), "RenderMarkdownLink", "", a + 1
       elseif kind == "bullet" and layout.markers[r] then
         -- Keep the authored list marker. An injected replacement can share
         -- the invisible span of the concealed source marker in Monaco.
@@ -698,7 +734,8 @@ local function parse(ctx)
   local last = math.min(bottom, rows[2] + prefetch_rows)
   local view = { buf = buf, first = first, last = last, groups = {}, hidden = {}, inserts = {}, labels = {}, links = {} }
   view.palette = theme.id
-  view.linkAddressColor = color(theme.current.row)
+  local link, address = theme.vscode_link_colors(theme.current)
+  view.linkColor, view.linkAddressColor = color(link), color(address)
   if not theme.is_night then
     view.base = { color = color(theme.current.fg), backgroundColor = color(theme.current.bg) }
   end

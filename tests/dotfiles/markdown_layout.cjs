@@ -5,7 +5,7 @@ const path = require("node:path");
 const source = fs.readFileSync(path.join(__dirname, "../../lua/render-markdown/dotfiles/vscode.lua"), "utf8");
 const decorate = new Function("vscode", "args", source.match(/local decorate = \[\[([\s\S]*?)\]\]/)[1]);
 
-let split, change, edit;
+let split, change, edit, selection;
 const uri = "file:///example.md";
 const text = "## " + "长标题 😀 ".repeat(25);
 const end = { line: 0, character: text.length };
@@ -44,6 +44,7 @@ const vscode = {
     visibleTextEditors: [first],
     createTextEditorDecorationType: options => ({...options, dispose() { this.disposed = true; }}),
     onDidChangeTextEditorVisibleRanges() {},
+    onDidChangeTextEditorSelection(callback) { selection=callback; return {}; },
     onDidChangeVisibleTextEditors(callback) { split = callback; return {}; },
   },
   workspace: {
@@ -249,3 +250,14 @@ for (const ed of [first,second]) {
 decorate(vscode, {...linkPayload, editing:3});
 assert.ok([...first.applied.keys()].every(style=>!style.textDecoration?.includes("--rm-link-wrap-0")));
 console.log("PASS link endpoint detection, destination/markup separation, hanging inset and insert mode");
+
+// Focus only the actual link; the bracket decoration outside rendered links remains native.
+first.selection={active:{line:3,character:4}};
+second.selection={active:{line:0,character:0}};
+decorate(vscode, {...linkPayload,linkColor:"#f5b0a6"});
+assert.ok([...first.applied.keys()].some(t=>t.textDecoration?.includes("underline dotted #f5b0a6")));
+assert.ok([...first.applied.keys()].some(t=>t.textDecoration?.includes(".bracket-match {border:0")));
+assert.ok([...second.applied.keys()].every(t=>!t.textDecoration?.includes(".bracket-match {border:0")));
+first.selection.active={line:0,character:0};selection({textEditor:first});
+assert.ok([...first.applied.keys()].every(t=>!t.textDecoration?.includes(".bracket-match {border:0")));
+console.log("PASS coral link focus, editor-local bracket styling and selection changes");

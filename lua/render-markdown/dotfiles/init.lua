@@ -2,13 +2,15 @@ local M = {}
 local theme = require("render-markdown.dotfiles.theme")
 
 local function highlights(p)
+  local link = vim.g.vscode and theme.vscode_link_colors(p) or p.link
+  local url = vim.g.vscode and link or p.url
   local groups = {
     ["@markup.strong.markdown_inline"] = { fg = p.strong, bold = true },
     ["@markup.italic.markdown_inline"] = { fg = p.italic, italic = true },
     ["@markup.strikethrough.markdown_inline"] = { strikethrough = true },
     ["@markup.raw.markdown_inline"] = { fg = p.raw },
-    ["@markup.link.url.markdown_inline"] = { fg = p.url, underline = true },
-    ["@markup.link.label.markdown_inline"] = { fg = p.link, underline = true },
+    ["@markup.link.url.markdown_inline"] = { fg = url, underline = true },
+    ["@markup.link.label.markdown_inline"] = { fg = link, underline = true },
     ["@markup.quote.markdown"] = { fg = p.quote, italic = true },
     ["@markup.heading.markdown"] = { fg = p.heading, bold = true },
     -- Night Owl captures [x] as @text.todo.checked. Its parent @text.todo
@@ -18,7 +20,7 @@ local function highlights(p)
     RenderMarkdownCodeInline = { bg = p.inline },
     RenderMarkdownCodeFallback = { fg = p.fallback },
     RenderMarkdownInlineHighlight = { fg = p.mark, bg = p.mark_bg, bold = true },
-    RenderMarkdownLink = { fg = p.link },
+    RenderMarkdownLink = { fg = link },
     RenderMarkdownQuote = { fg = p.quote },
     RenderMarkdownQuoteBg = { bg = theme.quote_background(p) },
     -- Fill the cell behind the marker to avoid font-dependent gaps in GUIs.
