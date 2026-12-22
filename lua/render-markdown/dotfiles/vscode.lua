@@ -247,8 +247,6 @@ local decorate = [[
         const band = style.isWholeLine ? { ...style, border: "none; " + limit } : style;
         apply(band, ranges.map(([r,a,s,b]) => new Range(r,a,s,b)));
       }
-      // A font glyph leaves a gap between rows and only appears before the
-      // first wrapped segment. Whole-line overlays span every visual row.
       const prefixes = [];
       const spacing = vscode.workspace.getConfiguration("editor", editor.document).get("letterSpacing", 0);
       const offset = n => spacing ? "calc(" + n + "ch + " + (n * spacing) + "px)" : n + "ch";
@@ -260,17 +258,22 @@ local decorate = [[
           if (explicit) prefixes.push(new Range(r, col, r, col + 1));
           return "linear-gradient(" + color + "," + color + ") " + offset(x) + " 0 / 0.55ch 100% no-repeat";
         });
-        // Keep the full source range intersecting the viewport even when
-        // only a wrapped continuation is visible. The whole-line decoration
-        // can then paint each visible segment without intercepting clicks.
-        apply({isWholeLine: true, border: "none; z-index:1; pointer-events:none; background:" + stripes.join(",") + "; " + limit},
-              [new Range(r,0,r,line.text.length)]);
-        if (!line.text.length) continue;
-        // Monaco gives each visual row its own .view-line. Preserve the
-        // source prefix's width there and indent only the rows without one.
-        apply({textDecoration: "; .view-line:has(:is(&)) > span {" +
+        const range = [new Range(r,0,r,line.text.length)];
+        const rail = "pointer-events:none; background:" + stripes.join(",") + ";";
+        if (!line.text.length) {
+          // Empty model lines have no inline span to mark.
+          apply({isWholeLine:true, border:"none; z-index:1; " + rail + " " + limit}, range);
+          continue;
+        }
+        // Mark the text on every visual row, not a glyph at the model-line
+        // start or an overlay that depends on the whole-line renderer.
+        // Monaco splits the full inline range at soft wraps. Anchor the rail
+        // to each marked row so its height and position follow the text.
+        apply({textDecoration: "; .view-line:has(:is(&))::before {" +
+          ' content:""; position:absolute; inset:0; ' + rail + " }" +
+          " .view-line:has(:is(&)) > span {" +
           " padding-inline-start:var(--dotfiles-quote-indent," + offset(indent) + "); }"},
-          [new Range(r,0,r,line.text.length)]);
+          range);
       }
       apply({opacity:"0", textDecoration: "; .view-line:has(:is(&)) { --dotfiles-quote-indent:0px; }"},
             prefixes);

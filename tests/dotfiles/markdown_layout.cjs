@@ -122,18 +122,21 @@ const quoted = { ...payload, quotes };
 decorate(vscode, quoted);
 for (const ed of [first, second]) {
   const entries = [...ed.applied.entries()];
-  const rails = entries.filter(([style]) => style.border?.includes("linear-gradient"));
-  assert.equal(rails.length, 2);
+  const rails = entries.filter(([style]) => style.textDecoration?.includes("::before"));
+  assert.equal(rails.length, 3);
   for (const [style] of rails) {
-    assert.match(style.border, /pointer-events:\s*none;/, "Quote overlays must pass mouse clicks to the editor");
+    assert.ok(!style.isWholeLine, "A nonempty rail follows inline spans, not Monaco's line overlay");
+    assert.match(style.textDecoration, /pointer-events:\s*none;/, "Quote rails must pass mouse clicks to the editor");
+    assert.ok(style.textDecoration.includes("position:absolute; inset:0"));
   }
-  const [[outer, lines], [nested, nestedLines]] = rails;
+  const [[outer, lines], [nested, nestedLines], [, emptyMarker]] = rails;
   assert.deepEqual(lines.map(r => [r.start.line, r.start.character, r.end.line, r.end.character]),
-    [[3,0,3,quoteText.length], [4,0,4,text.length], [7,0,7,1]],
-    "Whole-line rails need the full UTF-16 range to reach Monaco's wrapped view rows");
+    [[3,0,3,quoteText.length], [4,0,4,text.length]],
+    "Mark the full UTF-16 source range so every visual row carries the rail");
   assert.equal(nestedLines[0].end.character, text.length);
-  assert.ok(outer.isWholeLine && outer.border.includes("0ch 0 / 0.55ch 100% no-repeat"));
-  assert.ok(nested.border.includes(blue) && nested.border.includes("2ch 0 / 0.55ch 100%"));
+  assert.equal(emptyMarker[0].end.character, 1);
+  assert.ok(outer.textDecoration.includes("0ch 0 / 0.55ch 100% no-repeat"));
+  assert.ok(nested.textDecoration.includes(blue) && nested.textDecoration.includes("2ch 0 / 0.55ch 100%"));
   const [, markers] = entries.find(([s]) => s.opacity === "0" && !s.letterSpacing);
   assert.deepEqual(markers.map(r => [r.start.line, r.start.character, r.end.character]),
     [[3,0,1], [5,0,1], [5,2,3], [7,0,1]]);
@@ -148,15 +151,15 @@ for (const ed of [first, second]) {
 config.letterSpacing = 1.5;
 decorate(vscode, quoted);
 assert.ok([...first.applied.keys()].some(t => t.textDecoration?.includes("calc(4ch + 6px)")));
-assert.ok([...first.applied.keys()].some(t => t.border?.includes("calc(2ch + 3px) 0 / 0.55ch")));
+assert.ok([...first.applied.keys()].some(t => t.textDecoration?.includes("calc(2ch + 3px) 0 / 0.55ch")));
 decorate(vscode, { ...quoted, editing: 5 });
 for (const [style, ranges] of first.applied) {
-  if (style.border?.includes("linear-gradient") || style.textDecoration?.includes("--dotfiles-quote-indent")) {
+  if (style.textDecoration?.includes("--dotfiles-quote-indent")) {
     assert.ok(ranges.every(r => r.start.line !== 5), "Quote decoration hides editable Markdown");
   }
 }
 decorate(vscode, payload);
-assert.ok(![...first.applied.keys()].some(t => t.border?.includes("linear-gradient")));
+assert.ok(![...first.applied.keys()].some(t => t.textDecoration?.includes("::before")));
 console.log("PASS continuous quote rails, mouse passthrough, wrapped indentation and insert mode");
 
 const long = "长说明 ".repeat(32) + "end";
